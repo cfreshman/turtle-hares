@@ -18,6 +18,7 @@ const verified=await readStationMain('test',{deskRead:async()=>({token:'fixture-
 assert.equal(operation,'board-table-read');assert.equal(verified.items.length,sample.items.length);assert.equal(verified.tables.length,0);assert(!JSON.stringify(verified).includes('fixture-secret'))
 const snapshot=process.argv.includes('--live-main')?await readStationMain(join(process.env.LOCALAPPDATA,'OrbitLocal')):sample
 assert(snapshot.items.length)
+const item=snapshot.items.find(n=>n.kind==='note'&&n.body.trim())||snapshot.items[0]
 const browser=await chromium.launch({headless:true,executablePath,args:['--disable-gpu']})
 try{
  const page=await browser.newPage({viewport:{width:1920,height:1080},serviceWorkers:'block'})
@@ -58,11 +59,12 @@ try{
  await page.getByRole('button',{name:'Return home'}).click()
  await page.getByRole('button',{name:'Search table'}).click()
  const field=page.getByRole('searchbox',{name:'Search table'})
- await field.fill(snapshot.items[0].title)
+ await field.fill(item.title)
  await page.locator('.tableResult').first().click()
- await page.locator('[data-item="'+snapshot.items[0].id+'"]').click()
+ await page.locator('[data-item="'+item.id+'"]').click()
  assert(await page.locator('.tableDisplay').isVisible())
- assert.equal(await page.locator('.tableFullText').textContent(),snapshot.items[0].body)
+ const detail=await page.evaluate(()=>{const p=document.querySelector('.tableDisplay').getBoundingClientRect(),h=document.querySelector('#station-main-host').getBoundingClientRect(),x=document.querySelector('.tableDisplayActions .tableRound').getBoundingClientRect(),paper=document.querySelector('.tablePaper');return{width:p.width,height:p.height,centered:Math.abs((p.left+p.right)-(h.left+h.right))<2&&Math.abs((p.top+p.bottom)-(h.top+h.bottom))<2,closeRight:p.right-x.right,closeTop:x.top-p.top,closeWidth:x.width,scroll:getComputedStyle(paper).overflowY,surround:getComputedStyle(document.querySelector('.workTable')).backgroundColor}});assert(detail.width<=820&&detail.width>=700,JSON.stringify(detail));assert(detail.centered,JSON.stringify(detail));assert(detail.closeRight>=8&&detail.closeRight<=20&&detail.closeTop>=8&&detail.closeTop<=20,JSON.stringify(detail));assert.equal(detail.scroll,'auto');assert.equal(detail.surround,'rgb(0, 0, 0)');console.log('PASS desktop item reading panel: '+Math.round(detail.width)+' × '+Math.round(detail.height)+', centered, close top-right')
+ assert.equal(await page.locator('.tableFullText').textContent(),item.body)
  assert.equal(await page.getByRole('button',{name:'Attach to chat'}).count(),0)
  await page.getByRole('button',{name:'Close item'}).click()
  await page.getByRole('button',{name:'Live dashboard'}).click()
@@ -83,11 +85,11 @@ try{
  assert(await page.getByRole('button',{name:'Select region'}).isVisible())
  const zoom=await page.locator('.tableZoom span').textContent()
  await page.getByRole('button',{name:'Search table'}).click()
- await page.getByRole('searchbox',{name:'Search table'}).fill(snapshot.items[0].title)
+ await page.getByRole('searchbox',{name:'Search table'}).fill(item.title)
  await page.locator('.tableResult').first().click()
- const target=page.locator('[data-item="'+snapshot.items[0].id+'"]')
+ const target=page.locator('[data-item="'+item.id+'"]')
  await target.click()
- assert.equal(await page.locator('.tableFullText').textContent(),snapshot.items[0].body)
+ assert.equal(await page.locator('.tableFullText').textContent(),item.body)
  assert(await page.getByRole('button',{name:'Attach to chat'}).isVisible())
  console.log('PASS 393px native Companion renderer: '+snapshot.items.length+' objects, '+zoom+' default camera, search and readable item details, attachment controls retained')
 }finally{await browser.close()}
