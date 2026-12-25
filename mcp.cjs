@@ -51,6 +51,8 @@ const boardEdit=z.object({
 const model=z.enum(['auto','qwen4','spark4','spark17','bonsai','llama']);
 const memoryName=z.string().min(1).max(64).regex(/^[-a-z0-9._]+$/i);
 const defs=[
+  ['date_to_timestamp','Convert calendar components in an IANA timezone (PC local timezone if omitted) to a Unix timestamp. Milliseconds by default; seconds only when explicitly selected. Rejects nonexistent DST times; use earlier/later to resolve repeated local times. Returns timestamp, unit, both epoch scales, local/UTC ISO date and offset.',{year:z.number().int(),month:z.number().int(),day:z.number().int(),hour:z.number().int().optional(),minute:z.number().int().optional(),second:z.number().int().optional(),millisecond:z.number().int().optional(),timezone:z.string().optional(),unit:z.enum(['milliseconds','seconds']).optional(),disambiguation:z.enum(['reject','earlier','later']).optional()},'date_to_timestamp',true],
+  ['timestamp_to_date','Convert a Unix timestamp to a structured local calendar date/time using an IANA timezone (PC local timezone if omitted), or omit timestamp to get the current clock time. Milliseconds by default; seconds only when explicitly selected. Returns both epoch scales, exact UTC offset, weekday and local/UTC ISO date.',{timestamp:z.number().optional(),timezone:z.string().optional(),unit:z.enum(['milliseconds','seconds']).optional()},'timestamp_to_date',true],
   ['openresearch','Full native OpenResearch / alphaXiv CLI on the PC, accessible from any Turtle Hares agent. For official skill documentation use args=["skill"], module docs ["skill","orx-lit-review"], or ["--help"]; use every genuine orx subcommand as needed for literature retrieval, project/experiment management, runs, evidence, metrics, compute and research workflows. Pass native CLI arguments as separate strings. Returns native stdout, stderr and exit status. No shell or separate agent is used by this wrapper.',{args:z.array(z.string()).describe('Native orx argument vector, e.g. ["paper","1706.03762"].')},'openresearch'],
   ['talk','Speak through Rain at fixed 20% speech gain. Default M5 warm local Rain Supertonic 3. Choose another F1-F5/M1-M5, builtin eSpeak, or authorized My Voice only when Cyrus explicitly selected that voice in the current paired request. Never choose a different voice yourself. No soundtrack or substitution. Check timer_list for delivery.',{job:id,id,text:z.string().trim().min(1).max(220),voice:z.enum(['builtin','F1','F2','F3','F4','F5','M1','M2','M3','M4','M5','owner']).default('M5'),profile:z.string().trim().min(1).max(40).optional()},'talk'],
   ['station_message','Read, set or clear the one current Station display message. Read current author, text and importance when useful. Importance is visibility for agent judgment, not automatic arbitration. Set plain text and integer importance 0-100; clear removes the current display message. Only your current assigned paired request.',{job:id,action:z.enum(['read','set','clear']),text:z.string().trim().min(1).max(1200).optional(),importance:z.number().int().min(0).max(100).optional()},'station_message'],
@@ -182,6 +184,10 @@ for(const [name,description,inputSchema,op,readOnly=false] of [...defs,...projec
         }
         const output=value=>({content:[{type:'text',text:JSON.stringify(value)}]})
         if(automationRun)await bridge('automation_context');
+        if(op==='date_to_timestamp'||op==='timestamp_to_date'){
+          const {dateToTimestamp,timestampToDate}=await import('./control/timestamps.mjs');
+          return output(op==='date_to_timestamp'?dateToTimestamp(args):timestampToDate(args));
+        }
         if(op==='openresearch'){
           const {openResearch}=await import('./control/openresearch.mjs');
           return output(await openResearch(args.args,{signal:extra.signal}));
