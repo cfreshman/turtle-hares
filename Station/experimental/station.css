@@ -810,3 +810,6 @@ html[data-crt="off"][data-crt-progress]::after{
  z-index:2147483646;color:#fff;background:none;box-shadow:none;pointer-events:none;
  font:400 18px/1.4 var(--mono);white-space:nowrap;letter-spacing:0;
 }
+
+/* Preserve deliberate pixel edges on low-resolution album covers only. */
+#album-art{image-rendering:pixelated}
