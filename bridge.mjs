@@ -394,8 +394,7 @@ export function createBridge({execute,models,root,notify=alertPhone,mobile,makeD
         const j={id:run.id,title:'Automation - '+p.name,type:'pi-automation',model:p.model,status:'queued',stage:'Automation queued',quiet:true,
           automation:{id:run.automation,run:run.id,owner,agent:run.agent,actor:p.name,due:run.due,origin:JSON.parse(run.origin),policy:run.busy_policy,expiry:run.queue_expiry_ms},query:payload.instruction};
         const eligible=()=>mobile.owns(owner)&&(!automationFind(run.id)||['queued','running'].includes(read(run.id).status));
-        const {workspace}=await import('./control/board.mjs');
-        await mobile.startPiAutomation(run,payload.instruction,{eligible,makeTools:(active,profile)=>createMaintenanceTools({active,workspace:args=>workspace({db,read,mobile,continuity},args),recent:mobile.recent,send:(msg,key)=>mobile.send(msg,key,owner),runId:run.id,actor:profile.name,agentKey:run.agent,author:'system'}),onStart:()=>{j.status='running';j.startedAt=Date.now();j.stage='Automation running';write(j)},onEnd:(status,answer)=>{j.status=status;j.stage=status==='completed'?'Automation finished':status==='needs_input'?'Automation interrupted; outcome uncertain':'Automation failed';if(answer)j.result=answer;write(j);setImmediate(()=>void automationRunner?.pump().catch(()=>{}))}});
+        await mobile.startPiAutomation(run,payload.instruction,{eligible,onStart:()=>{j.status='running';j.startedAt=Date.now();j.stage='Automation running';write(j)},onEnd:(status,answer)=>{j.status=status;j.stage=status==='completed'?'Automation finished':status==='needs_input'?'Automation interrupted; outcome uncertain':'Automation failed';if(answer)j.result=answer;write(j);setImmediate(()=>void automationRunner?.pump().catch(()=>{}))}});
         return;
       }
       if(run.agent!=='local/qwen4'||(await automationTarget())[run.agent]!=='idle')throw Error('Target is unavailable.')

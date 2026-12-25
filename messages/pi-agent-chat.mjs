@@ -436,7 +436,7 @@ export function piAgentChat({db,identity,send,readImages,activity,work,leaseLoca
    if(!uuid(id))return null
    return readProfile(owner,id)
  }
- async function startAutomation(run,instruction,{eligible,makeTools,onStart,onEnd}){
+ async function startAutomation(run,instruction,{eligible,onStart,onEnd}){
    const owner=current(),p=await profile(run.agent);
    if(!isLocalPiProfile(p)||run.owner!==owner.device||!uuid(run.id)||!eligible())throw Error('Local automation target unavailable.');
    const lock=lockFor(owner,p.id);
@@ -457,7 +457,7 @@ export function piAgentChat({db,identity,send,readImages,activity,work,leaseLoca
        const observe=event=>operation.station.observe(event);
        operation.localRuntime=await loadLocalRuntime(operation.localLease,observe);
        const runtime=operation.localRuntime.runtime||operation.localRuntime,pi=operation.localRuntime.pi;
-       const result=await runPiMaintenance({profile:p,owner,db,runtime,pi,run,instruction,active:currentRun,tools:makeTools(currentRun,p),signal:controller.signal,observe});
+       const result=await runPiMaintenance({profile:p,owner,db,runtime,pi,run,instruction,active:currentRun,signal:controller.signal,observe});
        completed=true;onEnd('completed',result.answer);
      }catch(error){if(!started)rejectReady(error);else onEnd(controller.signal.aborted?'needs_input':'failed');}
      finally{try{await operation.localRuntime?.runtime?.dispose?.();await operation.station?.end(completed?'completed':'failed')}catch{}finally{operation.localLease?.close();active.delete(lock)}}
