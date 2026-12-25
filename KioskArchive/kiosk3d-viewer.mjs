@@ -29,7 +29,7 @@ export async function loadKiosk3dModel(bytes){
  }catch(error){disposeKiosk3dObject(model);throw error}
 }
 
-export function createKiosk3dViewer({canvas,host,pivot,fps=12,pixelRatio=1}){
+export function createKiosk3dViewer({canvas,host,pivot,fps=12,pixelRatio=1,createControls}){
  let renderer
  try{renderer=new THREE.WebGLRenderer({canvas,antialias:true,alpha:false,powerPreference:'low-power'})}
  catch(error){disposeKiosk3dObject(pivot);throw error}
@@ -39,6 +39,7 @@ export function createKiosk3dViewer({canvas,host,pivot,fps=12,pixelRatio=1}){
  renderer.toneMapping=THREE.ACESFilmicToneMapping
  renderer.toneMappingExposure=1.15
  const scene=new THREE.Scene(),camera=new THREE.PerspectiveCamera(32,1,.01,100)
+ const controls=createControls?.(camera,canvas)
  scene.add(new THREE.HemisphereLight(0xffffff,0x777777,2.5))
  for(const [color,intensity,x,y,z] of [[0xfff6e7,2.1,3,4,5],[0xe8efff,1.25,-4,2,-3],[0xffffff,.6,0,-2,3]]){
   const light=new THREE.DirectionalLight(color,intensity);light.position.set(x,y,z);scene.add(light)
@@ -50,7 +51,7 @@ export function createKiosk3dViewer({canvas,host,pivot,fps=12,pixelRatio=1}){
   renderer.setSize(w,h,false);camera.aspect=w/h
   const vertical=THREE.MathUtils.degToRad(camera.fov/2),horizontal=Math.atan(Math.tan(vertical)*camera.aspect)
   const distance=1/Math.sin(Math.min(vertical,horizontal))*1.06
-  camera.position.set(0,.16*distance,distance);camera.lookAt(0,0,0);camera.updateProjectionMatrix()
+  camera.position.set(0,.16*distance,distance);camera.lookAt(0,0,0);camera.updateProjectionMatrix();controls?.update()
  }
  const observer=new ResizeObserver(()=>{if(active){size();renderer.render(scene,camera);frames++}})
  observer.observe(host)
@@ -58,13 +59,14 @@ export function createKiosk3dViewer({canvas,host,pivot,fps=12,pixelRatio=1}){
   raf=0;if(!active||disposed)return
   if(!last||now-last>=1000/fps){
    elapsed+=Math.min((now-(previous||now))/1000,.1);previous=now;last=now
-   pivot.rotation.y=Math.sin(elapsed*Math.PI*2/35)*THREE.MathUtils.degToRad(42)
+   if(controls)controls.update()
+   else pivot.rotation.y=Math.sin(elapsed*Math.PI*2/35)*THREE.MathUtils.degToRad(42)
    renderer.render(scene,camera);frames++
   }
   raf=requestAnimationFrame(tick)
  }
  function start(){if(active||disposed)return;active=true;size();last=0;previous=0;raf=requestAnimationFrame(tick)}
  function stop(){active=false;if(raf)cancelAnimationFrame(raf);raf=0}
- function dispose(){if(disposed)return;disposed=true;stop();observer.disconnect();scene.remove(pivot);disposeKiosk3dObject(pivot);renderer.dispose();renderer.forceContextLoss()}
+ function dispose(){if(disposed)return;disposed=true;stop();controls?.dispose();observer.disconnect();scene.remove(pivot);disposeKiosk3dObject(pivot);renderer.dispose();renderer.forceContextLoss()}
  return {start,stop,dispose,frames:()=>frames,rotation:()=>pivot.rotation.y}
 }

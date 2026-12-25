@@ -1,6 +1,7 @@
 import {machine as thMachineConfig} from '../../config/machines.mjs'
 import {proxyFeatureStream,wantsFeatureStream} from './feature-stream.mjs';
 import http from 'node:http';
+import {pipeline} from 'node:stream/promises';
 import {createStationWebcastMarkers} from '../../control/station-webcast-markers.mjs';
 import {rainNowPlaying} from '../../control/rain-now-playing.mjs';
 import {createRainStream} from '../../control/rain-stream.mjs';
@@ -23,8 +24,10 @@ import {rainTimers} from '../../control/rain-timers.mjs';
 import {readProviderUsage} from '../../control/provider-usage.mjs';
 import {readStationMain} from './station-main-read.mjs';
 import {makeStationKiosk3d} from './station-kiosk3d-read.mjs';
+import {makeStationObjects} from './station-object-read.mjs';
 import {readRainStorage} from './rain-storage-read.mjs';
 const kiosk3d=makeStationKiosk3d();
+const objects=makeStationObjects();
 const here=dirname(fileURLToPath(import.meta.url)),local=join(process.env.LOCALAPPDATA||'','OrbitLocal'),base='http://127.0.0.1:18772';
 let attention={value:null,at:0,error:true};
 async function poll(){
@@ -109,6 +112,25 @@ http.createServer(async(req,res)=>{
  else if(u.pathname==='/api/iii'){const entry=iiiFeed();data=Buffer.from(JSON.stringify(entry));type='application/json'}
  else if(u.pathname==='/api/kiosk3d/current'){data=Buffer.from(JSON.stringify(await kiosk3d.current()));type='application/json'}
  else if(u.pathname==='/api/kiosk3d/model'){data=await kiosk3d.model(u.searchParams.get('id'),u.searchParams.get('sha'));if(!data){res.writeHead(404);res.end();return}type='model/gltf-binary'}
+ else if(u.pathname==='/api/objects'){
+  const query=(u.searchParams.get('q')||'').trim();if(query.length>600){res.writeHead(400);res.end();return}
+  data=Buffer.from(JSON.stringify(await objects.catalogue(query)));type='application/json'
+ }
+ else if(u.pathname==='/api/objects/detail'){
+  const record=await objects.detail(u.searchParams.get('id'));if(!record){res.writeHead(404);res.end();return}
+  data=Buffer.from(JSON.stringify(record));type='application/json'
+ }
+ else if(u.pathname==='/api/objects/media'){
+  const artifact=await objects.media(u.searchParams.get('id'),u.searchParams.get('name'))
+  if(!artifact){res.writeHead(404);res.end();return}
+  const etag='"'+artifact.sha256+'"'
+  if(req.headers['if-none-match']===etag){res.writeHead(304,{ETag:etag});res.end();return}
+  res.writeHead(200,{'Content-Type':artifact.mime,'Content-Length':artifact.bytes,'Cache-Control':'private, no-cache','X-Content-Type-Options':'nosniff',ETag:etag})
+  await pipeline(artifact.stream(),res);return
+ }
+ else if(u.pathname==='/station-objects.mjs'||u.pathname==='/station-objects.css'){
+  data=await readFile(join(here,u.pathname.slice(1)));type=u.pathname.endsWith('.css')?'text/css':'text/javascript'
+ }
  else if(u.pathname==='/kiosk3d-viewer.mjs'){data=await readFile(join(here,'../../KioskArchive/kiosk3d-viewer.mjs'));type='text/javascript; charset=utf-8'}
  else if(u.pathname==='/api/main-table'){data=Buffer.from(JSON.stringify(await readStationMain(local)));type='application/json'}
  else if(u.pathname.startsWith('/companion/')&&companionFiles.has(u.pathname.slice(11))){const file=u.pathname.slice(11);data=await readFile(join(here,'../../messages/site/public',file));type=companionFiles.get(file)}
@@ -124,5 +146,5 @@ else if(u.pathname==='/api/audio'){
  else{res.writeHead(404);res.end();return}
  if(u.pathname==='/')console.log('[station-page] '+Date.now());
  res.writeHead(200,{'Content-Type':type,'Content-Length':data.length,'Cache-Control':'no-store','X-Content-Type-Options':'nosniff','Content-Security-Policy':"default-src 'none'; script-src 'self' 'unsafe-inline'; style-src 'self'; font-src 'self'; media-src 'self'; img-src 'self' data: blob: http: https:; connect-src 'self' blob:; frame-ancestors 'none'; base-uri 'none'"});res.end(data)
- }catch{res.writeHead(503);res.end()}
-}).listen(18773,'127.0.0.1',()=>console.log('Station experimental preview only'));
+ }catch{if(res.headersSent)res.destroy();else{res.writeHead(503);res.end()}}
+}).listen(Number(process.env.TH_STATION_PREVIEW_PORT||18773),'127.0.0.1',()=>console.log('Station experimental preview only'));

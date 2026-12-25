@@ -1,10 +1,11 @@
 import {createTablePane} from '/companion/table-pane.mjs'
 import {occupiedBounds,cameraOrigin} from '/companion/table-data.mjs'
 
-const eye=document.getElementById('station-eye'),map=document.getElementById('station-map')
+const eye=document.getElementById('station-eye'),map=document.getElementById('station-map'),objects=document.getElementById('station-objects')
 const dashboard=document.querySelector('.body-grid'),panel=document.querySelector('.station-main-view'),host=document.getElementById('station-main-host')
+const gallery=document.getElementById('station-object-gallery')
 if(eye&&map&&dashboard&&panel&&host){
- let pane=null,snapshot=null,camera=null,visible=false,timer=null,reading=false
+ let pane=null,snapshot=null,camera=null,visible=false,timer=null,reading=false,current='dashboard'
  function initialCamera(){
   if(camera)return camera
   const bounds=occupiedBounds(snapshot?.items||[])
@@ -28,11 +29,12 @@ if(eye&&map&&dashboard&&panel&&host){
    if(visible&&document.documentElement.dataset.crtSuspended!=='true')timer=setTimeout(()=>{timer=null;void refresh()},30000)
   }
  }
- function switchView(showMap){
-  if(visible===showMap)return
-  visible=showMap;cancel();dashboard.hidden=showMap;panel.hidden=!showMap
-  map.setAttribute('aria-pressed',String(showMap));eye.setAttribute('aria-pressed',String(!showMap))
-  if(!showMap)return
+ function switchView(view){
+  if(current===view)return
+  current=view;visible=view==='map';cancel();dashboard.hidden=view!=='dashboard';panel.hidden=!visible
+  map.setAttribute('aria-pressed',String(visible));eye.setAttribute('aria-pressed',String(view==='dashboard'))
+  if(gallery&&objects){gallery.hidden=view!=='objects';objects.setAttribute('aria-pressed',String(view==='objects'));gallery.dispatchEvent(new Event('station-gallery-change'))}
+  if(!visible)return
   if(!pane){
    pane=createTablePane({host,readSnapshot,loadCamera:initialCamera,saveCamera:(_id,value)=>{camera=value}})
    // Station uses the same official Phosphor close mark as the header icons.
@@ -56,7 +58,8 @@ if(eye&&map&&dashboard&&panel&&host){
   if(tap?.id===event.pointerId&&Math.hypot(event.clientX-tap.x,event.clientY-tap.y)<=8&&detail&&!detail.contains(event.target))
    detail.querySelector('[aria-label="Close item"]')?.click()
  })
- eye.addEventListener('click',()=>switchView(false));map.addEventListener('click',()=>switchView(true))
+ eye.addEventListener('click',()=>switchView('dashboard'));map.addEventListener('click',()=>switchView('map'))
+ objects?.addEventListener('click',()=>switchView('objects'))
  document.addEventListener('station-display-power',()=>{
   cancel()
   if(document.documentElement.dataset.crtSuspended!=='true'&&visible)void refresh()
