@@ -63,7 +63,7 @@ const $=id=>document.getElementById(id),txt=(id,v)=>{$(id).textContent=v??'—'}
 
 const glimmerConsole=document.createElement('section');glimmerConsole.className='glimmer-console';glimmerConsole.hidden=true;glimmerConsole.setAttribute('aria-label','Glimmer live output');
 const glimmerLines=document.createElement('div');glimmerLines.className='glimmer-lines';glimmerLines.setAttribute('role','log');glimmerConsole.style.display='flex';glimmerConsole.style.flexDirection='column';glimmerLines.style.height='auto';glimmerLines.style.flex='1 1 0';const glimmerAgent=document.createElement('div');glimmerAgent.className='glimmer-line';glimmerAgent.dataset.agentFooter='true';glimmerAgent.style.textAlign='right';glimmerAgent.style.opacity='.78';glimmerConsole.append(glimmerLines,glimmerAgent);$('art-frame').append(glimmerConsole);
-const glimmerEvents=new Map(),glimmerSeen=new Map(),glimmerSourceText=new Map();let glimmerBusy=false,glimmerRun=null,glimmerThinking=null,glimmerSource='glimmer';
+const glimmerEvents=new Map(),glimmerSeen=new Map(),glimmerSourceText=new Map();let glimmerBusy=false,glimmerRun=null,glimmerProgress=null,glimmerSource='glimmer';
 function glimmerWrap(text){
  // Measure the actual monospace face and visible pane, not an arbitrary character limit.
  glimmerConsole.hidden=false;const probe=document.createElement('div');probe.className='glimmer-line';probe.style.visibility='hidden';glimmerLines.append(probe);
@@ -74,18 +74,20 @@ function glimmerWrap(text){
 function renderGlimmer(){
  const now=Date.now();for(const [id,at] of glimmerSeen)if(now-at>=1860000)glimmerSeen.delete(id);for(const [id,e] of glimmerEvents)if(now-e.at>=1800000){e.el.remove();glimmerEvents.delete(id)}
  const rows=[...glimmerEvents.values()];for(const e of rows)e.el.hidden=false;
- if(rows.length||glimmerThinking){glimmerConsole.hidden=false;const sample=rows[0]?.el||glimmerThinking;const rowHeight=sample.getBoundingClientRect().height||parseFloat(getComputedStyle(sample).lineHeight)||20;const capacity=Math.max(1,Math.floor(glimmerLines.clientHeight/rowHeight));for(const e of rows.slice(0,Math.max(0,rows.length-capacity))){e.el.remove();glimmerEvents.delete(e.id)}if(glimmerThinking&&glimmerEvents.size>=capacity)glimmerEvents.values().next().value.el.hidden=true}
- while(glimmerSourceText.size>160)glimmerSourceText.delete(glimmerSourceText.keys().next().value);while(glimmerSeen.size>1000)glimmerSeen.delete(glimmerSeen.keys().next().value);glimmerConsole.hidden=glimmerEvents.size===0&&!glimmerThinking;
+ if(rows.length||glimmerProgress){glimmerConsole.hidden=false;const sample=rows[0]?.el||glimmerProgress;const rowHeight=sample.getBoundingClientRect().height||parseFloat(getComputedStyle(sample).lineHeight)||20;const capacity=Math.max(1,Math.floor(glimmerLines.clientHeight/rowHeight));for(const e of rows.slice(0,Math.max(0,rows.length-capacity))){e.el.remove();glimmerEvents.delete(e.id)}if(glimmerProgress&&glimmerEvents.size>=capacity)glimmerEvents.values().next().value.el.hidden=true}
+ while(glimmerSourceText.size>160)glimmerSourceText.delete(glimmerSourceText.keys().next().value);while(glimmerSeen.size>1000)glimmerSeen.delete(glimmerSeen.keys().next().value);glimmerConsole.hidden=glimmerEvents.size===0&&!glimmerProgress;
 }
 // Join consecutive public-output chunks; producer chunk boundaries are not line breaks.
 const glimmerInitialPhases=new Map();
-function glimmerLogicalEvents(value,now){const groups=[],run=glimmerRun||'initial';let init=glimmerInitialPhases.get(run),initGroup=null,thinking=false,separated=false;for(const e of (Array.isArray(value.events)?value.events:[]).slice(-40)){
- if(!e||typeof e.id!=='string'||!['output','tool','status'].includes(e.kind)||typeof e.text!=='string'||!Number.isFinite(e.at)||e.at>now+5000||now-e.at>=1800000)continue;
+function glimmerLogicalEvents(value,now){const groups=[],run=glimmerRun||'initial';let init=glimmerInitialPhases.get(run),initGroup=null,progress=null,separated=false;for(const e of (Array.isArray(value.events)?value.events:[]).slice(-40)){
+ if(!e||typeof e.id!=='string'||!['output','tool','status','progress'].includes(e.kind)||typeof e.text!=='string'||!Number.isFinite(e.at)||e.at>now+5000||now-e.at>=1800000)continue;
  const text=e.text.slice(0,240),phase=e.kind==='status'?text.trim().replace(/\.$/,''):'';
- // The exact public status is transient; never add it to the durable-looking lines.
- thinking=phase==='Thinking';
- if(thinking){separated=true;continue}
+ // Public progress is one ephemeral line; substantive activity supersedes it.
+ if(e.kind==='progress'){progress=text.trim();separated=true;continue}
+ // Ignore legacy placeholders without manufacturing a replacement.
+ if(phase==='Thinking'){separated=true;continue}
  if(phase==='Writing')continue;
+ progress=null;
  if(['Starting','Reading prompt'].includes(phase)){
    if(!init){init={parts:[],at:e.at};glimmerInitialPhases.set(run,init)}
    if(!init.parts.includes(phase)){init.parts.push(phase);init.at=Math.max(init.at,e.at)}
@@ -93,16 +95,17 @@ function glimmerLogicalEvents(value,now){const groups=[],run=glimmerRun||'initia
    initGroup.text=init.parts.map(p=>p+'.').join(' ');initGroup.at=init.at;continue;
  }
  const last=groups.at(-1);if(e.kind==='output'&&!separated&&last?.kind==='output'){last.text+=text;last.at=Math.max(last.at,e.at)}else groups.push({...e,text:phase==='Finished'?'Finished.':['Canceled','Cancelled'].includes(phase)?'Canceled.':text});separated=false;
- }while(glimmerInitialPhases.size>40)glimmerInitialPhases.delete(glimmerInitialPhases.keys().next().value);return {groups,thinking}}
-function showGlimmerThinking(active){
- if(!active){glimmerThinking?.remove();glimmerThinking=null;return}
- if(!glimmerThinking){glimmerThinking=document.createElement('div');glimmerThinking.className='glimmer-line';glimmerThinking.dataset.kind='status';glimmerThinking.dataset.transient='thinking';glimmerThinking.style.opacity='.68';glimmerThinking.style.fontStyle='italic';glimmerThinking.textContent='Thinking.'}
- glimmerLines.append(glimmerThinking)
+ }while(glimmerInitialPhases.size>40)glimmerInitialPhases.delete(glimmerInitialPhases.keys().next().value);return {groups,progress}}
+function showGlimmerProgress(text){
+ if(!text){glimmerProgress?.remove();glimmerProgress=null;return}
+ if(!glimmerProgress){glimmerProgress=document.createElement('div');glimmerProgress.className='glimmer-line';glimmerProgress.dataset.kind='progress';glimmerProgress.dataset.transient='progress';glimmerProgress.style.opacity='.68';glimmerProgress.style.fontStyle='italic';glimmerProgress.style.whiteSpace='pre-wrap';glimmerProgress.style.overflowWrap='anywhere'}
+ if(glimmerProgress.textContent!==text)glimmerProgress.textContent=text;
+ glimmerLines.append(glimmerProgress)
 }
 async function pollGlimmer(){
- if(stationSuspended()||glimmerBusy)return;glimmerBusy=true;try{const response=await fetch('/api/glimmer',{cache:'no-store',signal:AbortSignal.timeout(1500)});if(!response.ok)return;const value=await response.json();const now=Date.now();const source=value.source==='neutrino-2'?'neutrino-2':'glimmer';if(source!==glimmerSource){for(const e of glimmerEvents.values())e.el.remove();glimmerEvents.clear();glimmerSeen.clear();glimmerSourceText.clear();glimmerInitialPhases.clear();showGlimmerThinking(false);glimmerRun=null;glimmerSource=source}const label=value.active===true&&typeof value.label==='string'?value.label:'';glimmerAgent.textContent=label;glimmerConsole.setAttribute('aria-label',label?label+' live output':'Local public activity');if(typeof value.run==='string')glimmerRun=value.run;const projection=glimmerLogicalEvents(value,now);for(const e of projection.groups){const sourceId=(glimmerRun||'initial')+':'+e.id,text=e.text;if(glimmerSourceText.get(sourceId)===text)continue;glimmerSourceText.set(sourceId,text);const parts=glimmerWrap(text);for(const [i,part] of parts.entries()){const id=sourceId+':'+i,existing=glimmerEvents.get(id);if(existing){if(existing.el.textContent!==part){existing.el.textContent=part;existing.at=e.at;glimmerSeen.set(id,e.at)}continue}if(glimmerSeen.has(id))continue;
+ if(stationSuspended()||glimmerBusy)return;glimmerBusy=true;try{const response=await fetch('/api/glimmer',{cache:'no-store',signal:AbortSignal.timeout(1500)});if(!response.ok)return;const value=await response.json();const now=Date.now();const source=value.source==='neutrino-2'?'neutrino-2':'glimmer';if(source!==glimmerSource){for(const e of glimmerEvents.values())e.el.remove();glimmerEvents.clear();glimmerSeen.clear();glimmerSourceText.clear();glimmerInitialPhases.clear();showGlimmerProgress(null);glimmerRun=null;glimmerSource=source}const label=value.active===true&&typeof value.label==='string'?value.label:'';glimmerAgent.textContent=label;glimmerConsole.setAttribute('aria-label',label?label+' live output':'Local public activity');if(typeof value.run==='string')glimmerRun=value.run;const projection=glimmerLogicalEvents(value,now);for(const e of projection.groups){const sourceId=(glimmerRun||'initial')+':'+e.id,text=e.text;if(glimmerSourceText.get(sourceId)===text)continue;glimmerSourceText.set(sourceId,text);const parts=glimmerWrap(text);for(const [i,part] of parts.entries()){const id=sourceId+':'+i,existing=glimmerEvents.get(id);if(existing){if(existing.el.textContent!==part){existing.el.textContent=part;existing.at=e.at;glimmerSeen.set(id,e.at)}continue}if(glimmerSeen.has(id))continue;
  const el=document.createElement('div');el.className='glimmer-line';el.dataset.kind=e.kind;el.textContent=part;glimmerLines.append(el);glimmerSeen.set(id,e.at);glimmerEvents.set(id,{id,at:e.at,el});}
- }showGlimmerThinking(projection.thinking)}catch{}finally{glimmerBusy=false;renderGlimmer()}}
+ }showGlimmerProgress(projection.progress)}catch{}finally{glimmerBusy=false;renderGlimmer()}}
 void pollGlimmer();setInterval(pollGlimmer,750);
 
 let latest=null,seenArt=null,streamedMedia=null;

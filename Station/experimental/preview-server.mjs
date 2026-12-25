@@ -66,7 +66,7 @@ async function readStationEvents(){
  const meta={source:selectedModel,active:selection.active,label:selection.label};
  if(!selection.verified)return {...meta,events:[]};
  let file;try{file=await open(stationProjectionPath(selectedModel),'r');const info=await file.stat();if(!info.isFile()||info.size>65536)return {...meta,events:[]};const buffer=Buffer.alloc(info.size);const {bytesRead}=await file.read(buffer,0,buffer.length,0);if(bytesRead!==info.size)return {...meta,events:[]};const value=JSON.parse(buffer.toString('utf8'));const now=Date.now();if(value.modelId!==selectedModel||!Array.isArray(value.events)||!selection.active&&value.run!==null)return {...meta,events:[]};
- return {...meta,run:typeof value.run==='string'&&/^[\w.:-]{1,160}$/.test(value.run)?value.run:null,events:value.events.slice(-40).filter(e=>e&&typeof e.id==='string'&&/^[\w.:-]{1,160}$/.test(e.id)&&Number.isFinite(e.at)&&e.at>now-1800000&&e.at<=now+5000&&['output','tool','status'].includes(e.kind)&&typeof e.text==='string'&&e.text.trim()).map(e=>({id:e.id,at:e.at,kind:e.kind,text:e.text.replace(/\r\n?/g,'\n').replace(/[\x00-\x09\x0b-\x1f\x7f]/g,' ').slice(0,240)}))};
+ return {...meta,run:typeof value.run==='string'&&/^[\w.:-]{1,160}$/.test(value.run)?value.run:null,events:value.events.slice(-40).filter(e=>e&&typeof e.id==='string'&&/^[\w.:-]{1,160}$/.test(e.id)&&Number.isFinite(e.at)&&e.at>now-1800000&&e.at<=now+5000&&['output','tool','status','progress'].includes(e.kind)&&typeof e.text==='string'&&e.text.trim()).map(e=>({id:e.id,at:e.at,kind:e.kind,text:e.text.replace(/\r\n?/g,'\n').replace(/[\x00-\x09\x0b-\x1f\x7f]/g,' ').slice(0,240)}))};
  }catch{return {...meta,events:[]}}finally{await file?.close().catch(()=>{})}
 }
 

@@ -6,6 +6,7 @@ import {piPublicCatalog,piConversationIdentity} from './pi-model-profiles.mjs'
 import {piConversationTurn,disposePiSession} from './pi-conversation-turn.mjs'
 import {openDurablePilot,durableUsage} from './pi-durable-pilot.mjs'
 import {createLocalPiRuntime,isLocalPiProfile,isMacPiProfile,validPiProvider} from './pi-local-provider.mjs'
+import {validRepeatReadCutoff} from './pi-repeat-read-projection.mjs'
 import {stationLocalStream} from '../control/station-local-stream.mjs'
 import {publicPiActivity,observePublicPiRuntime} from './pi-public-activity.mjs'
 import {runPiMaintenance} from './pi-automation.mjs'
@@ -63,7 +64,7 @@ export async function readOwnerProfiles(){
    if(!inputs.includes('text')||isLocalPiProfile(profile)&&inputs.includes('image')||profile.workspace!==undefined&&(typeof profile.workspace!=='string'||!isAbsolute(profile.workspace)))
      throw Error('Invalid owner API agent configuration.')
    return {id:profile.id,name:profile.name.trim(),provider:profile.provider,model:profile.model,
-     inputs,workspace:resolve(profile.workspace||projectRoot),...(profile.runtime==='durable'?{runtime:'durable'}:{}),...(typeof profile.thinking==='string'?{thinking:profile.thinking}:{})}
+     inputs,workspace:resolve(profile.workspace||projectRoot),...(profile.runtime==='durable'?{runtime:'durable'}:{}),...(typeof profile.thinking==='string'?{thinking:profile.thinking}:{}),...(isMacPiProfile(profile)&&validRepeatReadCutoff(profile.repeatReadProjectionSince)?{repeatReadProjectionSince:profile.repeatReadProjectionSince}:{})}
  })
 }
 
@@ -341,7 +342,7 @@ export function piAgentChat({db,identity,send,readImages,activity,work,leaseLoca
          stage='provider-availability';
          if(typeof leaseLocalPiModel!=='function')throw Error('Local Pi engine unavailable.');
          operation.localLease=await leaseLocalPiModel({model:p.model,signal:controller.signal,progress:text=>{if(text&&valid(owner))void progress(owner,p,job.phone.message,text).catch(()=>{})}});
-         operation.localRuntime=await loadLocalRuntime(operation.localLease);
+         operation.localRuntime=await loadLocalRuntime(isMacPiProfile(p)?{...operation.localLease,repeatReadProjectionSince:p.repeatReadProjectionSince}:operation.localLease);
        }
        const [restored,loaded]=await Promise.all([operation.session||native&&after===null?[]:legacyHistory(owner,conversation,after??0),local?operation.localRuntime:runtime()])
        beginPublic(operation,p,owner,job);
@@ -479,7 +480,7 @@ export function piAgentChat({db,identity,send,readImages,activity,work,leaseLoca
        onStart(p);started=true;releaseReady();
        beginPublic(operation,p,owner,{type:'pi-automation',model:p.model,automation:{id:run.id,agent:run.agent,owner:owner.device}});
        const observe=event=>operation.station?.observe(event);
-       operation.localRuntime=await loadLocalRuntime(operation.localLease);
+       operation.localRuntime=await loadLocalRuntime(isMacPiProfile(p)?{...operation.localLease,repeatReadProjectionSince:p.repeatReadProjectionSince}:operation.localLease);
        const runtime=observed(operation.localRuntime.runtime||operation.localRuntime,p,operation),pi=operation.localRuntime.pi;
        stage='start-turn';
        const conversation=piConversationIdentity(p),exists=db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='pi_durable_commits'").get()&&db.prepare('SELECT 1 FROM pi_durable_commits WHERE device=? AND conversation=? LIMIT 1').get(owner.device,conversation);

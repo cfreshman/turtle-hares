@@ -67,6 +67,12 @@ export function stationLocalStream({modelId='glimmer',path=stationProjectionPath
    if(tail.length>2048)tail='[long token omitted]';
  }
  function status(text){if(text!==lastStage){lastStage=text;emit('status',text)}}
+ function publicProgress(text){
+  if(typeof text!=='string')return;
+  const value=clean(text).trim().slice(0,240);
+  events=events.filter(e=>e.kind!=='progress');
+  if(value)emit('progress',value);else mark();
+ }
  return {
   begin(job){if(job.model!==modelId||!(job.type==='local'||job.type==='controller'&&job.desktop?.worker?.kind==='pi'&&job.desktop.worker.model===modelId||job.type==='pi-automation'&&typeof job.automation?.id==='string'&&typeof job.automation?.owner==='string'&&job.automation?.agent?.startsWith('pi/')))return false;run=randomUUID();events=[];tail='';hidden=false;markup='';lastStage='';privateKey=false;status('Starting');return true},
   observe(event){if(!run)return;
@@ -79,6 +85,9 @@ export function stationLocalStream({modelId='glimmer',path=stationProjectionPath
      if(tool.state==='running')emit('tool',tool.name+' · running');
      else if(typeof tool.ok==='boolean')emit('tool',tool.name+(tool.ok?' · complete':' · failed'));
    }
+   // Only explicitly public progress is accepted. It follows its source tool
+   // receipt, then the next output, status or tool event supersedes it in Station.
+   if(Object.hasOwn(event,'publicProgress'))publicProgress(event.publicProgress);
   },
   final(text){if(!run||typeof text!=='string'||!text.trim())return;publicText('',true);if(!events.some(x=>x.kind==='output'))publicText(text,true);},
   end(state){if(!run)return;publicText('',true);status(({completed:'Finished',failed:'Failed',paused:'Paused',cancelled:'Cancelled',queued:'Waiting for GPU',needs_input:'Needs input',awaiting_review:'Ready for Codex to review'})[state]||'Finished');run=null;return save()},

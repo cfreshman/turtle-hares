@@ -43,7 +43,7 @@ export async function listScopedThTools(client,{signal}={}){
 export async function createScopedDurableMcp({sdk,pi,client,profile,owner,isCurrent,currentJobs,authorizeJob,search=searchToolCatalog,signal,observe,automationRun,authorizeAutomation,selectClient}){
  if(!uuid(profile?.id)||!validPiProvider(profile)||!owner?.device||typeof isCurrent!=='function'||typeof currentJobs!=='function'||typeof authorizeJob!=='function'||!sdk?.createRegistry||!sdk.defineTool||!sdk.defineExtension)throw Error('Existing paired identity and authorization required.');
  const check=()=>{if(!isCurrent())throw Error('Pairing changed.')};check();
- const note=(name,state,ok)=>{try{observe?.({stationTool:{name,state,...(typeof ok==='boolean'?{ok}:{})}})}catch{}};
+ const note=(name,state,ok,progress)=>{try{observe?.({stationTool:{name,state,...(typeof ok==='boolean'?{ok}:{})},...(progress===undefined?{}:{publicProgress:progress})})}catch{}};
  const catalog=await listScopedThTools(client,{signal});check();
  async function authorized(args){
    check();
@@ -69,7 +69,7 @@ export async function createScopedDurableMcp({sdk,pi,client,profile,owner,isCurr
    async execute(args,api,context){
      context.abortSignal?.throwIfAborted();await authorized(args);
      note(def.name,'running');let result;
-     try{const selected=selectClient?await selectClient(def.name,args):client;if(!selected)throw Error('No current tool route.');result=await selected.callTool({name:def.name,arguments:args},undefined,{signal:context.abortSignal,timeout:1800000});note(def.name,'complete',result.isError!==true)}catch(error){note(def.name,'complete',false);throw error}
+     try{const selected=selectClient?await selectClient(def.name,args):client;if(!selected)throw Error('No current tool route.');result=await selected.callTool({name:def.name,arguments:args},undefined,{signal:context.abortSignal,timeout:1800000});note(def.name,'complete',result.isError!==true,def.name==='phone_activity'&&!result.isError?args.summary:undefined)}catch(error){note(def.name,'complete',false);throw error}
      check();context.abortSignal?.throwIfAborted();
      if(!result.isError&&['memory_put','memory_forget'].includes(def.name))projectMemory.refreshCore();
      if(def.name==='read_local_task')result=projectMemory.omitDuplicateCore(result);

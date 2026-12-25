@@ -34,7 +34,7 @@ export const toolLabel=row=>row.key.startsWith('image/')?'Local image generation
 // The paired PC sends only sanitized public events, never model reasoning,
 // tool arguments or private results. Pages are replay-safe and append by sequence.
 export function publicActivityInspector({keys,api,panel}){
- let view=null,timer,pending;const kinds=new Set(['output','status','tool']);
+ let view=null,timer,pending;const kinds=new Set(['output','status','tool','progress']);
  const stop=()=>{clearTimeout(timer);clearTimeout(pending?.timer);pending=null;view=null};
  const visible=v=>view===v&&panel.open&&!document.hidden&&v.section.isConnected&&!v.section.hidden&&!!keys();
  const later=(v,ms=1000)=>{clearTimeout(timer);if(visible(v))timer=setTimeout(()=>void request(v),ms)};

@@ -2,7 +2,7 @@
 // its already-sanitized event text, sealed with the current owner's channel.
 import {randomUUID} from 'node:crypto';
 const uuid=s=>typeof s==='string'&&/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(s);
-const kinds=new Set(['output','status','tool']);
+const kinds=new Set(['output','status','tool','progress']);
 const phases=new Set(['running','completed','failed','cancelled','interrupted']);
 export function publicPiActivity({db,clock=Date.now}){
  db.exec(`CREATE TABLE IF NOT EXISTS pi_public_runs(device TEXT NOT NULL,agent TEXT NOT NULL,run TEXT NOT NULL,started INTEGER NOT NULL,updated INTEGER NOT NULL,state TEXT NOT NULL,PRIMARY KEY(device,agent,run));CREATE TABLE IF NOT EXISTS pi_public_events(device TEXT NOT NULL,agent TEXT NOT NULL,run TEXT NOT NULL,seq INTEGER NOT NULL,box TEXT NOT NULL,PRIMARY KEY(device,agent,run,seq));CREATE INDEX IF NOT EXISTS pi_public_runs_recent ON pi_public_runs(device,agent,started DESC);`);
@@ -48,14 +48,14 @@ export function publicPiActivity({db,clock=Date.now}){
  return {begin,read};
 }
 // Runtime may be shared by API agents. Bind its methods instead of modifying it;
-// only explicitly public text deltas, status names and real tool events enter
-// the projector. Thinking/reasoning data and tool argument/result contents stay
-// in the native private conversation, never this view.
+// only explicitly public text deltas, progress, status names and real tool
+// events enter the projector. Thinking/reasoning data and tool argument/result
+// contents stay in the native private conversation, never this view.
 export function observePublicPiRuntime(runtime,profile,observe){
  if(!observe)return runtime;
  const expected=runtime.getModel?.(profile.provider,profile.model),modelId=expected?.id||profile.model;
  return new Proxy(runtime,{get(target,prop){if(prop==='streamSimple')return (model,context,options)=>{
    const stream=target.streamSimple(model,context,options);if(model.provider!==profile.provider||model.id!==modelId)return stream;
-   return {[Symbol.asyncIterator]:async function*(){for await(const event of stream){try{if(event.type==='text_delta'&&typeof event.delta==='string')observe({text:event.delta,stage:'Writing.'});else if(event.type==='thinking_start')observe({stage:'Thinking.'});else if(event.type==='start')observe({stage:'Reading prompt.'})}catch{}yield event}},result:()=>stream.result()}
+   return {[Symbol.asyncIterator]:async function*(){for await(const event of stream){try{if(event.type==='text_delta'&&typeof event.delta==='string')observe({text:event.delta,stage:'Writing.'});else if(event.type==='start')observe({stage:'Reading prompt.'})}catch{}yield event}},result:()=>stream.result()}
   };const x=Reflect.get(target,prop,target);return typeof x==='function'?x.bind(target):x;}})
 }
