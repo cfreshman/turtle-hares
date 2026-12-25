@@ -25,7 +25,7 @@ import {createContinuity,formatStatus,statusIntent} from './control/continuity.m
 import {selectLocal} from './control/models.mjs';
 import {agentMessages} from './control/agent-messages.mjs'
 import {agentRoster,profileKey} from './control/agent-panel.mjs'
-import {addressLabel} from './control/agent-directory.mjs'
+import {addressLabel,searchAgentRoster} from './control/agent-directory.mjs'
 import {DatabaseSync} from 'node:sqlite';
 import {randomUUID,createHash} from 'node:crypto';
 import {resolveAutomationContext} from './control/automation-context.mjs';
@@ -893,7 +893,8 @@ export function createBridge({execute,models,root,notify=alertPhone,mobile,makeD
     if(op==='agent_roster'){
       const device=mobile.currentDevice()
       if(!device)throw Error('No paired phone.')
-      return agentRoster({db,device,models,pool:desk.pool,dreams:mobile.dreams,aliases:mobile.agentAliases,piAgents:mobile.piRows,nativeStatus:desk.turns?.nativeStatus,inventory:async()=>(await import('./control/fleet.mjs')).fleet('computers')})
+      const rows=await agentRoster({db,device,models,pool:desk.pool,dreams:mobile.dreams,aliases:mobile.agentAliases,piAgents:mobile.piRows,nativeStatus:desk.turns?.nativeStatus,inventory:async()=>(await import('./control/fleet.mjs')).fleet('computers')})
+      return args.query===undefined?rows:searchAgentRoster(rows,args.query,{pool:desk.pool,models:models()})
     }
     if(op==='work_context')return continuity.snapshot({details:false});
     if(op==='set_persistence')return continuity.setEnabled(args.enabled);

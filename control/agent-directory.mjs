@@ -14,6 +14,41 @@ const extra={
  'worker/gpt-6.2-sol/default/medium':['sol medium','sol light','soul light','sol lite','soul lite','soul medium'],
  coordinator:['coordinator','orchestrator','codex']
 }
+function aliasesFor(row,pool,worker){
+ const {key,name}=row,kind=key.split('/')[0]
+ const names=new Set([name,...(row.monikers||[]),...(extra[key]||[])])
+ if(worker)names.add(desktopLabel(worker.model))
+ if(kind==='coordinator'&&pool?.coordinatorActor?.())names.add(pool.coordinatorActor())
+ if(worker?.slot==='repo-discovery'){names.add('repo scout');names.add('repo discovery')}
+ if(kind==='speech')names.add(name.split(' ')[0])
+ if(kind==='local')names.add(key.slice(6))
+ return [...new Set([...names].map(addressLabel).filter(Boolean))]
+}
+
+// Search the same current registered roster as agent_roster. Match ranking is
+// informational only: ambiguous names return all matching stable keys.
+export function searchAgentRoster(rows,query,{pool,models=[]}={}){
+ if(typeof query!=='string'||!query.trim())throw Error('Enter an agent name or stable key.')
+ const raw=query.trim().replace(/^@/,'').toLowerCase(),needle=addressLabel(raw)
+ if(!needle)throw Error('Enter an agent name or stable key.')
+ const workers=new Map((pool?.profiles?.()||[]).map(p=>[p.threadId===pool?.primary?.()?'coordinator':profileKey(p),p]))
+ const localModels=new Map(models.map(m=>['local/'+m.id,m]))
+ const results=[]
+ for(const row of rows){
+   if(typeof row?.key!=='string'||typeof row.name!=='string')continue
+   const key=row.key.toLowerCase(),name=addressLabel(row.name),worker=workers.get(row.key),local=localModels.get(row.key)
+   const aliases=aliasesFor(row,pool,worker)
+   const rank=key===raw?0:name===needle?1:aliases.includes(needle)?2:aliases.some(a=>a.startsWith(needle))||key.startsWith(raw)?3:aliases.some(a=>a.includes(needle))||key.includes(raw)?4:Infinity
+   if(!Number.isFinite(rank))continue
+   const model=row.model||worker?.model||local?.id,provider=row.provider||worker?.provider||local?.provider
+   const match={key:row.key,name:row.name,role:row.role,host:row.host,available:!(row.disabled||row.offline||(row.key.startsWith('worker/')&&!worker)),status:row.status,
+     ...(typeof row.busy==='boolean'?{busy:row.busy}:{}),...(row.readOnly?{readOnly:true}:{}),...(row.offline?{offline:true}:{}),
+     ...(typeof model==='string'&&model?{model}:{}),...(typeof provider==='string'&&provider?{provider}:{}),...(row.detail?{detail:row.detail}:{}),
+     aliases:aliases.filter(a=>a!==name)}
+   results.push({rank,match})
+ }
+ return results.sort((a,b)=>a.rank-b.rank||a.match.name.localeCompare(b.match.name)||a.match.key.localeCompare(b.match.key)).map(x=>x.match)
+}
 export async function routingRoster({db,device,models,pool,inventory=async()=>null,aliases,piAgents}){
  const rows=await agentRoster({db,device,models,pool,inventory,aliases,piAgents})
  // Keep an unavailable address for the retired name, but never expose it in the active roster.
@@ -26,16 +61,11 @@ export async function routingRoster({db,device,models,pool,inventory=async()=>nu
    const worker=workers.get(key)
    const kind=key.split('/')[0]
    const enabled=!(row.disabled||row.offline||kind==='worker'&&!worker)
-   const aliasNames=new Set([name,...(row.monikers||[]),...(extra[key]||[])])
-   if(worker)aliasNames.add(desktopLabel(worker.model))
-   if(kind==='coordinator'&&pool.coordinatorActor?.())aliasNames.add(pool.coordinatorActor())
-   if(worker?.slot==='repo-discovery'){aliasNames.add('repo scout');aliasNames.add('repo discovery')}
-   if(kind==='speech')aliasNames.add(name.split(' ')[0])
-   if(kind==='local')aliasNames.add(key.slice(6))
+   const aliasNames=aliasesFor(row,pool,worker)
    const preferred=!!worker&&primary?.threadId===worker.threadId
    const qualifiers=[host,role,worker?.slot,worker?.thinking].filter(Boolean)
    const descriptor={ref,name,role,host,enabled,chat:['coordinator','worker','local','pi','mac','runtime'].includes(kind),...(row.monikers?{monikers:row.monikers}:{}),...(preferred?{preferred:true}:{})}
-   return {key,kind,row,ref,enabled,preferred,descriptor,aliases:[...aliasNames].map(addressLabel).filter(Boolean),
+   return {key,kind,row,ref,enabled,preferred,descriptor,aliases:aliasNames,
      qualifiers:qualifiers.map(addressLabel),worker:worker&&{...worker,actor:desktopLabel(worker.model)}}
  })
 }

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {formatToolIndex,compactToolDescription,thModelToolName,directThToolExposure,toolSchemaDeclarable,nativeToolIndexExtension} from '../messages/pi-tool-index.mjs';
 
 test('canonical direct names and deferred names do not duplicate',()=>{
- for(const name of ['date_to_timestamp','timestamp_to_date','workspace_table','recall_chat','work_status','library_101']){
+ for(const name of ['date_to_timestamp','timestamp_to_date','duration','workspace_table','recall_chat','work_status','library_101']){
   assert.equal(thModelToolName(name),name);
   assert.equal(directThToolExposure[name],'direct');
  }

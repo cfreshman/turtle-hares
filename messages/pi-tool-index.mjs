@@ -1,4 +1,4 @@
-const directNames=new Set(['date_to_timestamp','timestamp_to_date','workspace_table','recall_chat','work_status','library_101']);
+const directNames=new Set(['date_to_timestamp','timestamp_to_date','duration','workspace_table','recall_chat','work_status','library_101']);
 export const directThTool=name=>directNames.has(name);
 export const directThToolExposure=Object.freeze(Object.fromEntries([...directNames].map(name=>[name,'direct'])));
 export const thModelToolName=name=>directThTool(name)?name:'mcp__turtle_hares__'+name;
