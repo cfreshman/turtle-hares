@@ -75,7 +75,7 @@ export function publicActivityInspector({keys,api,panel}){
 
 export function agentsPanel({keys,api,send,openImage,openVoice,work=()=>[],tracks,trackSave,trackNotes,trackNote,trackLinks,openAgentBoard,openTrackLink,locate,requestTitle,rosterChanged=()=>{},canChooseVoice=()=>true,history=()=>[]}){
  const panel=$('agents'),list=$('agentList'),label=$('agentsTime')
- const stopStyle=el('style');stopStyle.textContent='#agents .agentStopLine{display:flex;align-items:center;gap:5px;padding-right:10px}#agents .agentStopLine>.agentEntry{flex:1;min-width:0;width:auto}#agents .agentStopLine+.agentEntry,#agents .agentEntry+.agentStopLine,#agents .agentStopLine+.agentStopLine{border-top:1px solid #e0e2e6}#agents .agentStopControl{display:flex;align-items:center;gap:6px}#agents .agentStopControl[hidden]{display:none!important}#agents .agentStopButton{font:inherit;border:1px solid currentColor;border-radius:5px;padding:7px 10px;min-height:36px;background:transparent;color:inherit}#agents .agentStopButton:disabled{opacity:.5}#agents .agentStopNotice{font-size:11px;max-width:100px}';panel.append(stopStyle)
+ const stopStyle=el('style');stopStyle.textContent='#agents .agentStopLine{display:flex;flex-direction:column;min-width:0;gap:0}#agents .agentStopLine>.agentEntry{min-width:0;width:100%}#agents .agentStopLine .agentSummary{flex:1}#agents .agentStopLine+.agentEntry,#agents .agentEntry+.agentStopLine,#agents .agentStopLine+.agentStopLine{border-top:1px solid #e0e2e6}#agents .agentStopControl{display:flex;align-items:center;justify-content:flex-end;gap:8px;padding:0 11px 8px;min-width:0}#agents .agentStopControl[hidden]{display:none!important}#agents .agentStopButton{font:inherit;border:1px solid currentColor;border-radius:5px;padding:7px 10px;min-height:36px;background:transparent;color:inherit}#agents .agentStopButton:disabled{opacity:.5}#agents .agentStopNotice{font-size:11px;min-width:0;overflow-wrap:anywhere}#agents .agentStopNotice:empty{display:none}';panel.append(stopStyle)
  const drafts=new Map(),photos=new Map(),requests=new Set(),stopPending=new Map(),stopFeedback=new Map(),stopAccepted=new Map()
  const directTools=publicToolPanel({keys,api,history,list})
  const publicActivity=publicActivityInspector({keys,api,panel})
@@ -166,9 +166,9 @@ export function agentsPanel({keys,api,send,openImage,openVoice,work=()=>[],track
   function stopControl(row){
     const wrap=el('div','agentStopControl'),button=el('button','agentStopButton','Stop'),notice=el('small','agentStopNotice')
     button.type='button';button.setAttribute('aria-label','Stop '+row.name);notice.setAttribute('role','status');wrap.append(button,notice)
-    const update=()=>{const actual=members.find(r=>r.key===row.key),pending=stopPending.get(row.key);wrap.hidden=!stopAvailable(actual)&&!pending;button.disabled=!!pending||!stopAvailable(actual)||stopAccepted.get(row.key)===actual?.stopToken;button.textContent=pending?'Stopping…':'Stop';notice.textContent=stopFeedback.get(row.key)||''}
+    const update=()=>{const actual=members.find(r=>r.key===row.key),pending=stopPending.get(row.key);wrap.hidden=!stopAvailable(actual)&&!pending;button.disabled=!!pending||!stopAvailable(actual)||stopAccepted.get(row.key)===actual?.stopToken;button.textContent=pending?'Stopping…':'Stop';const feedback=stopFeedback.get(row.key);notice.textContent=feedback?.token===actual?.stopToken?feedback?.text||'':''}
     button.onclick=async()=>{const actual=members.find(r=>r.key===row.key),owner=keys();if(!owner||!stopAvailable(actual)||stopPending.has(row.key)||stopAccepted.get(row.key)===actual.stopToken)return;const pending={token:actual.stopToken,owner};stopFeedback.delete(row.key);stopPending.set(row.key,pending);update();
-      const settle=(text)=>{if(stopPending.get(row.key)!==pending)return;clearTimeout(pending.timer);stopPending.delete(row.key);stopFeedback.set(row.key,text);update();draw();void refresh()}
+      const settle=(text)=>{if(stopPending.get(row.key)!==pending)return;clearTimeout(pending.timer);stopPending.delete(row.key);const actual=members.find(r=>r.key===row.key);if(actual?.busy&&actual.stopToken===pending.token)stopFeedback.set(row.key,{token:pending.token,text});update();draw();void refresh()}
       pending.settle=settle;pending.timer=setTimeout(()=>settle('Stop not confirmed.'),12000)
       try{const packet=await owner.seal({kind:'agentStopRequest',body:'Agent stop',agentKey:row.key,stopToken:pending.token});if(keys()!==owner||stopPending.get(row.key)!==pending)return;pending.id=packet.id;await api('live',{...packet,mediaLane:true},AbortSignal.timeout(7000))}catch{settle('Stop not confirmed.')}
     };update();return {wrap,update}
@@ -417,6 +417,13 @@ export function agentsPanel({keys,api,send,openImage,openVoice,work=()=>[],track
      // phone clock skew and duplicate delivery cannot make a fresh roster stale.
      if(packet.seq<=rosterSeq)return
      rosterSeq=packet.seq;members=entry.members;at=entry.at
+     // Stop acknowledgement belongs to a particular run, not the agent profile.
+     for(const key of new Set([...stopPending.keys(),...stopFeedback.keys(),...stopAccepted.keys()])){
+       const actual=members.find(r=>r.key===key),pending=stopPending.get(key),feedback=stopFeedback.get(key),accepted=stopAccepted.get(key)
+       if(pending&&(!actual?.busy||actual.stopToken&&actual.stopToken!==pending.token)){clearTimeout(pending.timer);stopPending.delete(key)}
+       if(feedback&&(!actual?.busy||actual.stopToken!==feedback.token))stopFeedback.delete(key)
+       if(accepted&&(!actual?.busy||actual.stopToken&&actual.stopToken!==accepted))stopAccepted.delete(key)
+     }
      if(!cached){receivedAt=Date.now();void put('agents-snapshot',packet).catch(()=>{})}
      rosterChanged()
    }else if(entry.kind==='agentPortrait'&&typeof entry.image==='string'&&entry.image.length<17000&&/^[a-f0-9]{64}$/.test(entry.hash)){
