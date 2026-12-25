@@ -34,7 +34,7 @@ if(process.argv.includes('--live-current')){
 assert.equal(glb.length,metadata.bytes)
 assert.equal(createHash('sha256').update(glb).digest('hex'),metadata.sha256)
 const browser=await chromium.launch({headless:true,executablePath,args:['--use-gl=angle','--use-angle=swiftshader','--enable-unsafe-swiftshader']})
-let playing=true,receipt=true,currentReads=0,modelReads=0
+let playing=true,receipt=true,currentReads=0,modelReads=0,galleryReads=0
 try{
  const page=await browser.newPage({viewport:{width:1920,height:1080},serviceWorkers:'block'})
  const errors=[];page.on('pageerror',error=>errors.push(error.message))
@@ -60,11 +60,12 @@ try{
   const url=new URL(route.request().url()),p=url.pathname
   if(url.origin!=='https://station.test')return route.abort()
   if(p==='/api/kiosk3d/current'){currentReads++;return route.fulfill({json:receipt?metadata:null})}
-  if(p==='/api/kiosk3d/model'){modelReads++;assert.equal(url.searchParams.get('id'),metadata.id);assert.equal(url.searchParams.get('sha'),metadata.sha256);return route.fulfill({contentType:'model/gltf-binary',body:glb})}
+  if(p==='/ambient.png'){galleryReads++;return route.abort()}
+  if(p==='/api/kiosk3d/model'){modelReads++;await new Promise(r=>setTimeout(r,350));assert.equal(url.searchParams.get('id'),metadata.id);assert.equal(url.searchParams.get('sha'),metadata.sha256);return route.fulfill({contentType:'model/gltf-binary',body:glb})}
   if(p==='/api/main-table')return route.fulfill({json:{id:'table',items:[],tables:[]}})
   if(p==='/api/hibernate')return route.fulfill({json:{hibernate:{enabled:false,version:0}}})
   if(p==='/api/reload-generation')return route.fulfill({json:{generation:'0'}})
-  if(p==='/api/status')return route.fulfill({json:{media:{value:{state:playing?'playing':'paused',source:'spotify',title:'fixture'},at:Date.now(),error:false}}})
+  if(p==='/api/status')return route.fulfill({json:{media:{value:{state:playing?'playing':'paused',source:'spotify',title:'fixture'},at:Date.now(),error:false},preview:{value:{id:'obsolete-gallery',observedAt:Date.now(),online:true}},archive:{value:{art:{id:'obsolete-archive'}}}}})
   if(p.startsWith('/api/'))return route.fulfill({json:{}})
   if(p==='/ambient-viz.js')return route.fulfill({contentType:'text/javascript',body:''})
   if(p.startsWith('/three/')){
@@ -79,11 +80,17 @@ try{
  await page.goto('https://station.test/')
  await page.locator('.output[data-playing=true]').waitFor()
  assert.equal(currentReads,0,'No GLB fetch while media starts playing');assert.equal(modelReads,0)
+ const startingBox=await page.locator('#art-frame').boundingBox();
+ assert.equal(await page.locator('#ambient-art,#art-empty').count(),0);
+ await page.evaluate(()=>{window.transitionSamples=[];window.sampleTransitions=true;function sample(){const e=document.querySelector('#art-frame'),r=e.getBoundingClientRect();window.transitionSamples.push({w:r.width,h:r.height,old:e.querySelectorAll('img,#art-empty').length});if(window.sampleTransitions)requestAnimationFrame(sample)}sample()});
  await mode(false)
+ await page.waitForTimeout(160);
+ assert.equal(await page.locator('#station-kiosk3d-canvas').count(),0,'Loading must stay black');
+ assert.equal(await page.locator('#ambient-canvas').isVisible(),false);
  await page.waitForFunction(()=>window.kiosk3dDraws>0,{timeout:30000})
  assert.equal(modelReads,1)
  const checkSquare=()=>page.locator('#art-frame').evaluate(e=>{const r=e.getBoundingClientRect();return {width:r.width,height:r.height,mode:e.dataset.kiosk3d,canvas:e.querySelector('#station-kiosk3d-canvas')?.getBoundingClientRect().width}})
- let square=await checkSquare();assert(Math.abs(square.width-square.height)<1&&square.mode==='true',JSON.stringify(square));assert.equal(square.canvas,square.width)
+ let square=await checkSquare();const samples=await page.evaluate(()=>{window.sampleTransitions=false;return window.transitionSamples});assert(samples.length>4);assert(samples.every(s=>!s.old&&Math.abs(s.w-startingBox.width)<1&&Math.abs(s.h-startingBox.height)<1),JSON.stringify(samples));assert(Math.abs(square.width-square.height)<1&&square.mode==='true',JSON.stringify(square));assert.equal(square.canvas,square.width)
  const beforeFrame=await page.locator('#station-kiosk3d-canvas').screenshot();const frameCount=await page.evaluate(()=>window.kiosk3dDraws)
  await page.waitForTimeout(600)
  const afterFrame=await page.locator('#station-kiosk3d-canvas').screenshot();const elapsedDraws=(await page.evaluate(()=>window.kiosk3dDraws))-frameCount
@@ -96,7 +103,7 @@ try{
  assert(Math.abs(square.width-square.height)<1&&square.mode==='true',JSON.stringify(square))
  console.log('PASS responsive 1280×900 square '+square.width+'×'+square.height)
  await page.setViewportSize({width:1920,height:1080})
- function mode(on){playing=on;return page.evaluate(playing=>{const root=document.documentElement,tile=document.querySelector('#art-frame');root.dataset.mode=playing?'music':'gallery';tile.dataset.music=String(playing);document.querySelector('.output').dataset.playing=String(playing);document.querySelector('#ambient-canvas').style.display=playing?'block':'none'},on)}
+ function mode(on){playing=on;return page.evaluate(playing=>{const root=document.documentElement,tile=document.querySelector('#art-frame');root.dataset.mode=playing?'music':'idle';tile.dataset.music=String(playing);document.querySelector('.output').dataset.playing=String(playing);document.querySelector('#ambient-canvas').style.display=playing?'block':'none'},on)}
  await mode(true)
  await page.waitForFunction(()=>!document.querySelector('#station-kiosk3d-canvas'))
  assert(await page.locator('#ambient-canvas').isVisible())
@@ -120,5 +127,5 @@ try{
  assert.equal(await page.locator('#station-kiosk3d-canvas').count(),0)
  assert.equal(modelReads,oldModelReads)
  console.log('PASS playing→idle, Map hides/releases renderer, absent display ACK does not load an older archive')
- assert.deepEqual(errors,[])
+ assert.deepEqual(errors,[]);assert.equal(galleryReads,0,'No obsolete gallery network request even with supplied old frame metadata');assert.equal(await page.locator('#ambient-art,#art-empty').count(),0);console.log('PASS transition sampling: black on delayed GLB, stable square, no old 2D gallery DOM/network')
 }finally{await browser.close()}

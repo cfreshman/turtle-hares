@@ -74,7 +74,7 @@ async function readStationEvents(){
  }catch{return {...meta,events:[]}}finally{await file?.close().catch(()=>{})}
 }
 
-const shared=new Set(['/api/audio','/api/features','/ambient.png','/particle.vert','/particle.frag','/font-sans.woff2','/font-mono.ttf','/logo.svg']);
+const shared=new Set(['/api/audio','/api/features','/particle.vert','/particle.frag','/font-sans.woff2','/font-mono.ttf','/logo.svg']);
 const markerMediaStream=createRainStream();
 const markerMedia=createStationWebcastMarkers({control:(action,value)=>rainNowPlaying(action,value,{stream:markerMediaStream}),awake:async()=>{try{const h=JSON.parse(await readFile(join(local,'hibernate-controller.json'),'utf8'));return h.enabled===false}catch(error){return error.code==='ENOENT'}}});
 http.createServer(async(req,res)=>{
@@ -118,7 +118,7 @@ else if(u.pathname==='/api/audio'){
  const j=await r.json();j.stationTalk=mergeTalkProjection(currentTalk,await readStationTalk(local,[],0));data=Buffer.from(JSON.stringify(j));type='application/json';
  }
  else if(shared.has(u.pathname)||/^\/three\/[A-Za-z0-9_./-]+\.js$/.test(u.pathname)&&!u.pathname.includes('..')){
- const r=await fetch(base+u.pathname+(u.pathname==='/ambient.png'?u.search:''),{redirect:'error',signal:AbortSignal.timeout(4000)});if(!r.ok){res.writeHead(r.status);res.end();return};data=Buffer.from(await r.arrayBuffer());type=r.headers.get('content-type')||'application/octet-stream'}
+ const r=await fetch(base+u.pathname,{redirect:'error',signal:AbortSignal.timeout(4000)});if(!r.ok){res.writeHead(r.status);res.end();return};data=Buffer.from(await r.arrayBuffer());type=r.headers.get('content-type')||'application/octet-stream'}
  else{res.writeHead(404);res.end();return}
  if(u.pathname==='/')console.log('[station-page] '+Date.now());
  res.writeHead(200,{'Content-Type':type,'Content-Length':data.length,'Cache-Control':'no-store','X-Content-Type-Options':'nosniff','Content-Security-Policy':"default-src 'none'; script-src 'self' 'unsafe-inline'; style-src 'self'; font-src 'self'; media-src 'self'; img-src 'self' data: blob: http: https:; connect-src 'self' blob:; frame-ancestors 'none'; base-uri 'none'"});res.end(data)

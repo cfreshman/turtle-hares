@@ -108,7 +108,7 @@ async function pollGlimmer(){
  }showGlimmerProgress(projection.progress)}catch{}finally{glimmerBusy=false;renderGlimmer()}}
 void pollGlimmer();setInterval(pollGlimmer,750);
 
-let latest=null,seenArt=null,streamedMedia=null;
+let latest=null,streamedMedia=null;
 let nowPlayingView=false;
 const albumTile=document.querySelector('.cover-frame');
 function fitFocusTitle(){
@@ -245,15 +245,7 @@ function createAlbumArtGrace({getCover,getEmpty,makeImage,delay=setTimeout,cance
 }
 const albumArt=createAlbumArtGrace({getCover:()=>$('album-art'),getEmpty:()=>$('cover-empty'),makeImage:()=>new Image()});
 function displayAmbient(d){
- const live=d.preview?.value;const backup=d.archive?.value?.art;const frame=live||backup;
- if(frame?.id&&frame.id!==seenArt){const image=$('ambient-art');image.onload=()=>{if(image.naturalWidth>0&&image.naturalHeight>0)document.documentElement.style.setProperty('--gallery-height-ratio',String(image.naturalHeight/image.naturalWidth));image.hidden=false;$('art-empty').hidden=true;seenArt=frame.id};image.onerror=()=>{if(!seenArt){image.hidden=true;$('art-empty').hidden=false}};image.src='/ambient.png?id='+encodeURIComponent(frame.id)}
- const playing=document.documentElement.dataset.mode==='music';
- const mode=$('ambient-mode');
- if(playing){mode.textContent='Music';mode.classList.add('live');mode.classList.remove('stale');txt('art-label','');txt('art-time','')}
- else if(live){const valid=Date.now()-live.observedAt<35000&&!d.preview.error;mode.textContent=valid?'Live':'Last frame';mode.classList.toggle('live',valid);mode.classList.toggle('stale',!valid);
- txt('art-label',(live.generator==='loyal-puli-30b'?'Puli':'Kiosk')+' · '+(live.online?'displayed artwork':'retained frame'));txt('art-time',(valid?'Mirrored ':'Last update ')+ago(live.observedAt)+(live.online?'':' · generator unavailable'))}
- else if(backup){mode.textContent='ARCHIVE FALLBACK';mode.classList.add('stale');txt('art-label','Latest indexed artwork');txt('art-time',ago(backup.at))}
- const m=d.media?.value;const isPlaying=m?.state==='playing'&&fresh(d.media,35000);document.querySelector('.output').dataset.playing=String(isPlaying);document.querySelector('.output').dataset.source=m?.source==='webcast'?'webcast':m?.source==='spotify'?'spotify':'';txt('output-heading',isPlaying?'Now playing':'Gallery');
+ const m=d.media?.value;const isPlaying=m?.state==='playing'&&fresh(d.media,35000);document.querySelector('.output').dataset.playing=String(isPlaying);document.querySelector('.output').dataset.source=m?.source==='webcast'?'webcast':m?.source==='spotify'?'spotify':'';txt('output-heading',isPlaying?'Now playing':'Kiosk-3D');
  const sourceKey=m?.source==='webcast'?'webcast:'+String(m.stationId||''):m?.source==='spotify'?'spotify':null;
  albumArt.update(sourceKey,mediaArtReference(m?.source,m?.metadataState,m?.art,m?.state));
  if(m){txt('track-title',m.title||'No track playing');txt('track-artist',m.artist||(m.source==='webcast'?(m.stationTitle||'Webcast live'):'Rain · Spotify'));txt('media-state',fresh(d.media,35000)?m.state.toUpperCase():'LAST KNOWN');mediaTime();if(nowPlayingView)requestAnimationFrame(fitFocusTitle)}
@@ -299,7 +291,7 @@ function openDetail(kind,trigger){
  }else if(kind==='events'){
    heading.textContent='Station signal history';note('Important agent-authored signals and measured resource warnings.');for(const e of projectedSignals(d))line(ttime(e.at)+' · '+e.title,e.detail)
  }else if(kind==='ambient'){
-   heading.textContent='Visual output';const p=d.preview?.value;if(p){line('Current gallery model',p.generator,p.online?'Generator available':'Generator unavailable; displaying retained frame');line('Displayed at',ttime(p.displayedAt));line('Preview last observed',ago(p.observedAt),'Exact hash-verified frame from the current Mac gallery.');line('Frame',p.id.slice(0,8))}else note('Actual gallery preview unavailable; archived image may be shown as a labelled fallback.');
+   heading.textContent='Visual output';note('The idle visualizer displays the acknowledged current Kiosk-3D model.');
    if(d.media?.value){line('Playback',d.media.value.state,'Rain read-only metadata · '+ago(d.media.at));line('Visual response','Numeric features only','No audio recorded or transferred.')}
  }else if(kind==='weather'){
    heading.textContent='Providence · National Weather Service';const v=d.weather?.value;if(v){line('Observed temperature',Number.isFinite(v.current)?v.current+'°F':'Unavailable','Observation '+ago(v.observedAt)+' · '+(v.description||''));for(const p of v.periods)line(ttime(p.at),p.temp+'° '+p.unit,p.desc+(Number.isFinite(p.rain)?' · '+p.rain+'% precipitation':''));line('Source refresh',ago(d.weather.at),'Official NWS forecast / station observation')}else note('NWS data currently unavailable.')

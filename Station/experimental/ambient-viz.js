@@ -6,7 +6,7 @@ import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 const [VERT,FRAG]=await Promise.all(['particle.vert','particle.frag'].map(p=>fetch('/'+p).then(r=>{if(!r.ok)throw Error('shader');return r.text()})));
-const canvas=document.querySelector('#ambient-canvas'),gallery=document.querySelector('#ambient-art'),tile=document.querySelector('#art-frame');
+const canvas=document.querySelector('#ambient-canvas'),tile=document.querySelector('#art-frame');
 const preview=false;
 const clamp=n=>Math.max(0,Math.min(1,n));
 const renderer=new THREE.WebGLRenderer({canvas,alpha:false,antialias:false,powerPreference:'low-power'});
@@ -76,7 +76,7 @@ function connectFeatures(){
 }
 function stopFeatures(){generation++;polling=false;stream?.close();stream=null;clearTimeout(pollTimer);clearTimeout(featureTimer);lastFeature=0;lastPlaying=0;frame.playing=false;}
 if(!preview&&!displaySleeping())connectFeatures();
-function setMode(on){if(active===on)return;active=on;canvas.style.display=on?'block':'none';gallery.style.visibility=on?'hidden':'visible';document.documentElement.dataset.mode=on?'music':'gallery';tile.dataset.music=on?'true':'false';if(!on)document.dispatchEvent(new Event('station-art-mode'))}
+function setMode(on){if(active===on)return;active=on;canvas.style.display=on?'block':'none';document.documentElement.dataset.mode=on?'music':'idle';tile.dataset.music=on?'true':'false';if(!on)document.dispatchEvent(new Event('station-art-mode'))}
 const start=performance.now();
 function tick(now){
   frameRequest=0;if(displaySleeping())return;
