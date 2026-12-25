@@ -1,3 +1,4 @@
+import {musicTools,isMusicTool} from './control/music-control.mjs'
 import {automationTools,automationTool} from './control/automation-maintenance-tools.mjs'
 import {requestPriority} from './control/request-guidance.mjs'
 import {decide,jevTool,jevEnabled,copiesContext} from './control/jev.mjs';
@@ -15,7 +16,7 @@ const tools=[
 export function chatTools(body){
   if(typeof body.automationTool==='function')return automationTools;
   if(body.files||body.preview||body.comparing||body.trial)return;
-  const household=typeof body.household==='function'&&!body.workerTurn?[...localTimerTools,stationMessageTool]:[];
+  const household=typeof body.household==='function'&&!body.workerTurn?[...localTimerTools,stationMessageTool,...musicTools]:[];
   if(body.haresTeam)return household.length?household:undefined;
   const local=[...(body.interactive&&!body.workerTurn?tools:[]),...household];
   if(jevEnabled(body)){
@@ -91,18 +92,21 @@ export async function withTools(options,infer){
         messages.push({role:'tool',tool_call_id:c.id,name,content:'{"ok":false,"error":"Tool unavailable."}'});
         continue;
       }
+      send({stationTool:{name,state:'running'}});
       if(maintenance&&automationTool(name)){
         let result;
         try{
           if(name==='automation_table_save'||name==='automation_contribute')send({beforeEffect:true});
           result={ok:true,...await body.automationTool(name,args,signal)}
         }catch(e){signal.throwIfAborted();result={ok:false,error:String(e.message||e)}}
+        send({stationTool:{name,ok:result.ok!==false}});
         messages.push({role:'tool',tool_call_id:c.id,name,content:JSON.stringify(result)})
         continue;
       }
-      if((isTimerTool(name)||name==='station_message')&&typeof body.household==='function'){
+      if((isTimerTool(name)||name==='station_message'||isMusicTool(name))&&typeof body.household==='function'){
         let result;
         try{result={ok:true,...await body.household(name,args,signal)}}catch(e){signal.throwIfAborted();result={ok:false,error:String(e.message||'Rain timers unavailable').slice(0,200)}}
+        send({stationTool:{name,ok:result.ok!==false}});
         messages.push({role:'tool',tool_call_id:c.id,name,content:JSON.stringify(result)});
         continue;
       }
@@ -115,11 +119,12 @@ export async function withTools(options,infer){
           const image=body.interactive&&body.allowJev===true?body.jevImage:undefined;
           result=await decide(args,signal,{image});
         }
+        send({stationTool:{name,ok:result.ok!==false}});
         messages.push({role:'tool',tool_call_id:c.id,name,content:JSON.stringify(result)});
         continue;
       }
       if(name==='prepare_codex_message'&&typeof args.message==='string'&&args.message.trim()){
-        draftMessage(args.message.trim(),send);return;
+        send({stationTool:{name,ok:true}});draftMessage(args.message.trim(),send);return;
       }
       let report;
       if(['run_python','run_javascript'].includes(name)&&typeof args.code==='string'){
@@ -129,6 +134,7 @@ export async function withTools(options,infer){
         catch(e){signal.throwIfAborted();report={ok:false,code:null,output:'Sandbox unavailable or invalid program.',ms:0}}
         send({toolRun:{name,source:args.code.slice(0,64000),...report,output:report.output.slice(0,8000)}});
       }else report={ok:false,output:'Invalid tool or arguments. Use a supported function.'};
+      send({stationTool:{name,ok:report.ok===true}});
       const content=JSON.stringify({ok:report.ok,exitCode:report.code,output:report.output.slice(0,4000)});
       messages.push({role:'tool',tool_call_id:c.id,name,content});
     }

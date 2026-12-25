@@ -2,6 +2,33 @@
 const outputRoot=document.querySelector('.output');
 if(outputRoot){const left=document.createElement('div'),right=document.createElement('div');left.className='output-column output-left';right.className='output-column output-right';left.append(outputRoot.querySelector('.music-card'),outputRoot.querySelector('.storage-panel'));right.append(outputRoot.querySelector('#art-frame'),outputRoot.querySelector('.event-panel'));outputRoot.append(left,right)}
 const $=id=>document.getElementById(id),txt=(id,v)=>{$(id).textContent=v??'—'},fmt=n=>Number.isFinite(n)?Math.round(n):'—',clip=n=>Math.min(100,Math.max(0,n));
+
+const glimmerConsole=document.createElement('section');glimmerConsole.className='glimmer-console';glimmerConsole.hidden=true;glimmerConsole.setAttribute('aria-label','Glimmer live output');
+const glimmerLines=document.createElement('div');glimmerLines.className='glimmer-lines';glimmerLines.setAttribute('role','log');glimmerConsole.append(glimmerLines);$('art-frame').append(glimmerConsole);
+const glimmerEvents=new Map(),glimmerSeen=new Map(),glimmerSourceText=new Map();let glimmerBusy=false,glimmerRun=null;
+function glimmerWrap(text){
+ // Measure the actual monospace face and visible pane, not an arbitrary character limit.
+ glimmerConsole.hidden=false;const probe=document.createElement('div');probe.className='glimmer-line';probe.style.visibility='hidden';glimmerLines.append(probe);
+ const style=getComputedStyle(probe),ctx=document.createElement('canvas').getContext('2d');ctx.font=style.font;
+ const width=Math.max(80,glimmerLines.clientWidth-2),rows=[];let row='';
+ for(const c of Array.from(text)){if(c==='\n'){rows.push(row);row='';continue}if(row&&ctx.measureText(row+c).width>width){rows.push(row);row=''}row+=c}if(row)rows.push(row);probe.remove();return rows;
+}
+function renderGlimmer(){
+ const now=Date.now();for(const [id,at] of glimmerSeen)if(now-at>=660000)glimmerSeen.delete(id);for(const [id,e] of glimmerEvents)if(now-e.at>=600000){e.el.remove();glimmerEvents.delete(id)}
+ const rows=[...glimmerEvents.values()];if(rows.length){glimmerConsole.hidden=false;const rowHeight=rows[0].el.getBoundingClientRect().height||parseFloat(getComputedStyle(rows[0].el).lineHeight)||20;const capacity=Math.max(1,Math.floor(glimmerLines.clientHeight/rowHeight));for(const e of rows.slice(0,Math.max(0,rows.length-capacity))){e.el.remove();glimmerEvents.delete(e.id)}}
+ while(glimmerSourceText.size>160)glimmerSourceText.delete(glimmerSourceText.keys().next().value);while(glimmerSeen.size>1000)glimmerSeen.delete(glimmerSeen.keys().next().value);glimmerConsole.hidden=glimmerEvents.size===0;
+}
+// Join consecutive public-output chunks; producer chunk boundaries are not line breaks.
+function glimmerLogicalEvents(value,now){const groups=[];for(const e of (Array.isArray(value.events)?value.events:[]).slice(-40)){
+ if(!e||typeof e.id!=='string'||!['output','tool','status'].includes(e.kind)||typeof e.text!=='string'||!Number.isFinite(e.at)||e.at>now+5000||now-e.at>=600000)continue;
+ const text=e.text.slice(0,240),last=groups.at(-1);if(e.kind==='output'&&last?.kind==='output'){last.text+=text;last.at=Math.max(last.at,e.at)}else groups.push({...e,text});
+ }return groups}
+async function pollGlimmer(){
+ if(glimmerBusy)return;glimmerBusy=true;try{const response=await fetch('/api/glimmer',{cache:'no-store',signal:AbortSignal.timeout(1500)});if(!response.ok)return;const value=await response.json();const now=Date.now();if(typeof value.run==='string')glimmerRun=value.run;for(const e of glimmerLogicalEvents(value,now)){const sourceId=(glimmerRun||'initial')+':'+e.id,text=e.text;if(glimmerSourceText.get(sourceId)===text)continue;glimmerSourceText.set(sourceId,text);const parts=glimmerWrap(text);for(const [i,part] of parts.entries()){const id=sourceId+':'+i,existing=glimmerEvents.get(id);if(existing){if(existing.el.textContent!==part){existing.el.textContent=part;existing.at=e.at;glimmerSeen.set(id,e.at)}continue}if(glimmerSeen.has(id))continue;
+ const el=document.createElement('div');el.className='glimmer-line';el.dataset.kind=e.kind;el.textContent=part;glimmerLines.append(el);glimmerSeen.set(id,e.at);glimmerEvents.set(id,{id,at:e.at,el});}
+ }}catch{}finally{glimmerBusy=false;renderGlimmer()}}
+void pollGlimmer();setInterval(pollGlimmer,750);
+
 let latest=null,seenArt=null,streamedMedia=null;
 let nowPlayingView=false;
 const albumTile=document.querySelector('.cover-frame');
@@ -88,8 +115,13 @@ function displayCharts(d){
  const source=[...(d.events||[]),...historyEvents].filter(e=>!['Local queue observed','Artwork indexed','Gallery frame changed'].includes(e.title)).sort((a,b)=>b.at-a.at).slice(0,6);
  const list=$('events');list.replaceChildren(...source.slice(0,5).map(e=>{let row=document.createElement('div');row.className='event '+(e.level||'neutral');let t=document.createElement('time');t.textContent=ttime(e.at);let title=document.createElement('strong');title.textContent=e.title;let detail=document.createElement('span');detail.textContent=e.detail;row.append(t,title,detail);return row}))
  if(m){txt('host',m.host.toUpperCase());let hours=Math.floor(m.uptime/3600),days=Math.floor(hours/24);txt('uptime',(days?days+'d ':'')+(hours%24)+'h')}
- for(const l of ['C','E']){let x=d.disk?.value?.[l];if(x?.total){rail(l.toLowerCase()+'-fill',Number.isFinite(x.free)&&Number.isFinite(x.total)&&x.total>0?(1-x.free/x.total)*100:0);txt(l.toLowerCase()+'-free',(x.free>2**40?(x.free/2**40).toFixed(1)+' TiB':Math.round(x.free/2**30)+' GiB')+' free'+(fresh(d.disk,45000)?'':' · stale'))}}
- const a=d.archive?.value;if(a)txt('archive-detail',a.total+' indexed');
+ for(const l of ['C','D','E']){
+  const x=d.disk?.value?.[l],id=l.toLowerCase(),known=Number.isFinite(x?.free)&&Number.isFinite(x?.total)&&x.total>0&&x.free>=0&&x.free<=x.total;
+  rail(id+'-fill',known?(1-x.free/x.total)*100:0);
+  txt(id+'-free',known?(x.free>2**40?(x.free/2**40).toFixed(1)+' TiB':Math.round(x.free/2**30)+' GiB')+' free'+(fresh(d.disk,45000)?'':' · stale'):'Unavailable');
+  $(id+'-free').title=known?Math.round(x.free/2**30)+' GiB free of '+Math.round(x.total/2**30)+' GiB · '+Math.round((1-x.free/x.total)*100)+'% used':'Disk telemetry unavailable';
+ }
+
  const rec=d.recordings?.value;if(rec&&Number.isFinite(rec.count)){txt('recording-hours',Number.isFinite(rec.seconds)?(rec.durationKnown?(rec.seconds/3600).toFixed(1):'≥ '+(rec.seconds<3600?(Math.floor(rec.seconds/36)/100).toFixed(2):(Math.floor(rec.seconds/360)/10).toFixed(1)))+' h':'— h');txt('recording-count','')}else{txt('recording-hours','— h');txt('recording-count','')}
 }
 // Only actual aligned Webcast marker references from the owner's existing art host; Spotify's original validation is unchanged.
@@ -185,8 +217,8 @@ function openDetail(kind,trigger){
  }else if(kind==='weather'){
    heading.textContent='Providence · National Weather Service';const v=d.weather?.value;if(v){line('Observed temperature',Number.isFinite(v.current)?v.current+'°F':'Unavailable','Observation '+ago(v.observedAt)+' · '+(v.description||''));for(const p of v.periods)line(ttime(p.at),p.temp+'° '+p.unit,p.desc+(Number.isFinite(p.rain)?' · '+p.rain+'% precipitation':''));line('Source refresh',ago(d.weather.at),'Official NWS forecast / station observation')}else note('NWS data currently unavailable.')
  }else{
-   heading.textContent='Storage and archive';for(const drive of ['C','E']){const v=d.disk?.value?.[drive];line(drive+': free space',v?(v.free/2**30).toFixed(1)+' GiB':'Unavailable',v?(v.total/2**30).toFixed(1)+' GiB total · '+fmt(100*v.free/v.total)+'% free':null)}
-   if(d.archive?.value)line('Kiosk archive',d.archive.value.total+' indexed iterations','Last archive '+ago(d.archive.value.latest));if(d.recordings?.value)line('Archived recordings',Number.isFinite(d.recordings.value.seconds)?(d.recordings.value.durationKnown?(d.recordings.value.seconds/3600).toFixed(2):'≥ '+(Math.floor(d.recordings.value.seconds/36)/100).toFixed(2))+' h':'Duration unavailable',String(d.recordings.value.known??0)+' / '+d.recordings.value.count+' records with verified indexed duration; unindexed records are not estimated.');line('Disk reading',ago(d.disk?.at))
+   heading.textContent='Storage';for(const drive of ['C','D','E']){const v=d.disk?.value?.[drive];line(drive+': free space',v?(v.free/2**30).toFixed(1)+' GiB':'Unavailable',v?(v.total/2**30).toFixed(1)+' GiB total · '+fmt(100*v.free/v.total)+'% free':null)}
+   if(d.recordings?.value)line('Archived recordings',Number.isFinite(d.recordings.value.seconds)?(d.recordings.value.durationKnown?(d.recordings.value.seconds/3600).toFixed(2):'≥ '+(Math.floor(d.recordings.value.seconds/36)/100).toFixed(2))+' h':'Duration unavailable',String(d.recordings.value.known??0)+' / '+d.recordings.value.count+' records with verified indexed duration; unindexed records are not estimated.');line('Disk reading',ago(d.disk?.at))
  }
  dlg.showModal();wakeCursor();close.focus();
 }

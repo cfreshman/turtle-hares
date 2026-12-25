@@ -1,3 +1,6 @@
+import {musicAction,isMusicTool} from './control/music-control.mjs'
+import {rainNowPlaying} from './control/rain-now-playing.mjs'
+import {createRainStream} from './control/rain-stream.mjs'
 import {validateSchedule} from './control/automation-schedule.mjs'
 import {createLocalAutomationRunner} from './control/automation-local-runner.mjs'
 import {createMaintenanceTools} from './control/automation-maintenance-tools.mjs'
@@ -6,6 +9,7 @@ import {peerQuestions} from './control/ask-peer.mjs'
 import {chatDiagnostics} from './control/chat-diagnostics.mjs'
 import {timerAction,localTimerId} from './control/rain-timers.mjs'
 import {stationMessageStore} from './control/station-message-store.mjs'
+import {stationLocalStream} from './control/station-local-stream.mjs'
 import {stationTalkProjection} from './control/station-talk-projection.mjs'
 import {pictureKey} from './control/windows-standby.mjs'
 import {requestPriority,activityGuidance,peerGuidance} from './control/request-guidance.mjs'
@@ -32,6 +36,8 @@ import {createTrial,verifyTrial} from './workspace.mjs';
 import {requestsNoMusic} from './voice-notes/webcast.mjs';
 import {ownerSpeechAgent} from './messages/local-speech.mjs';
 
+const agentMusicStream=createRainStream()
+const agentMusicControl=(action,value)=>rainNowPlaying(action,value,{stream:agentMusicStream})
 const piAttribution=w=>w?.kind==='pi'?{agentKey:'pi/'+w.threadId,agentLabel:w.actor}:null
 
 // Snapshot only previous paired phone turns, before any new messages arrive.
@@ -67,6 +73,7 @@ export function createBridge({execute,models,root,notify=alertPhone,mobile,makeD
   db.exec('PRAGMA journal_mode=WAL; CREATE TABLE IF NOT EXISTS jobs(id TEXT PRIMARY KEY,modified INTEGER, data TEXT NOT NULL); CREATE TABLE IF NOT EXISTS updates(seq INTEGER PRIMARY KEY AUTOINCREMENT,id TEXT,kind TEXT,at INTEGER);');
   const apiLedger=publicApiLedger(db)
   const stationMessage=stationMessageStore(root)
+  const localStream=stationLocalStream()
   const projectTalk=stationTalkProjection(root)
   const put=db.prepare('INSERT OR REPLACE INTO jobs VALUES(?,?,?)');
   const note=db.prepare('INSERT INTO updates(id,kind,at) VALUES(?,?,?)');
@@ -452,6 +459,7 @@ export function createBridge({execute,models,root,notify=alertPhone,mobile,makeD
     if(j.editedByController){delete j.editedByController;delete j.finalModel}
     write(j);
     let last=j.updated,publicWork;
+    const stationStreaming=localStream.begin(j);
     try{
       const direct=j.cutoff?{think:false,direction:[j.body.direction,'The earlier answer was cut short. Keep the same scope and finish the report concisely within 2500 output tokens.'].filter(Boolean).join('\n')}:{}
       const related=j.isolatedContext?{}:{coreMemory:recall.core(),currentWork:continuity.snapshot({exclude:j.id,details:false})}
@@ -494,6 +502,7 @@ export function createBridge({execute,models,root,notify=alertPhone,mobile,makeD
       const household=j.phone&&!j.desktopScope?async(op,args,signal)=>{
         const active=()=>running?.j.id===j.id&&!ctrl.signal.aborted&&continuity.eligible(j)&&mobile.owns(j.phone.device)
         if(!active())throw Error('The original timer request is no longer active.')
+        if(isMusicTool(op))return musicAction(op,args,agentMusicControl,{active})
         if(op==='station_message')return stationMessage(args,{actor:localAgentName(j.model,models().find(m=>m.id===j.model)?.name),active})
         return timerAction(op,{...args,id:localTimerId(j.id,op,args)},{job:j.id,query:j.query,connected:active,standingTalk,signal,projectTalk,
           loadAudio:async ref=>(await mobile.run('phone_timer_audio',{request:j.phone.message,...ref,active})).bytes,
@@ -511,6 +520,7 @@ export function createBridge({execute,models,root,notify=alertPhone,mobile,makeD
           if(!continuity.eligible(j))throw Error('Original request closed before a change.');
           j.persistence={...j.persistence,effect:true};write(j,false);return;
         }
+        if(stationStreaming)localStream.observe(event);
         let important=false;
         // Store phase boundaries even when the engine then spends minutes in prefill.
         // Keep high-frequency token progress on the existing throttled write path.
@@ -569,6 +579,7 @@ export function createBridge({execute,models,root,notify=alertPhone,mobile,makeD
     }finally{
       publicWork?.close()
       if(running?.cancelled||!continuity.eligible(j)){j.status='cancelled';j.stage='Original request closed'}
+      if(stationStreaming)void localStream.end(j.status);
       write(j);running=null;void automationRunner?.pump().catch(()=>{});
       if(j.status!=='cancelled'&&j.status!=='queued'){notifyJob(j);if(j.phone)void deliverPhone(j)}
     }
@@ -687,6 +698,12 @@ export function createBridge({execute,models,root,notify=alertPhone,mobile,makeD
       const {rainLights,rainSpectrum}=await import('./control/rain-lights.mjs')
       if(op==='lights_spectrum')return rainSpectrum(args.action,args.seconds)
       return rainLights(op==='lights_set'?args.brightness:null)
+    }
+    if(isMusicTool(op)){
+      const active=()=>{const j=read(args.job);if(!args.caller||!desk?.pending(j)||!j.phone?.device||!mobile.owns(j.phone.device)||j.desktopScope)return false;if(j.desktop.worker)desk.handoffs.workerWrite(j,args.caller);else if(j.desktop.threadId!==args.caller)return false;return true}
+      if(!active())throw Error('Use the current assigned Chat request.')
+      const {job,caller,op:_,...input}=args
+      return musicAction(op,input,agentMusicControl,{active})
     }
     if(op==='spotify_now_playing'){
       const j=read(args.job)

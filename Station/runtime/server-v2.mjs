@@ -48,7 +48,7 @@ function poll(k,fn,ms){async function tick(){try{if(k!=='media'||Date.now()-last
 function cpuTotals(){let total=0,idle=0;for(const c of os.cpus()){for(const v of Object.values(c.times))total+=v;idle+=c.times.idle}return {total,idle}}
 function machine(){const cur=cpuTotals(),prev=lastCPU;lastCPU=cur;const cpu=prev&&cur.total>prev.total?Math.max(0,Math.min(100,100*(1-(cur.idle-prev.idle)/(cur.total-prev.total)))):null;return {host:os.hostname(),cpu,cpuName:text(os.cpus()[0]?.model),logical:os.cpus().length,ramUsed:os.totalmem()-os.freemem(),ramTotal:os.totalmem(),uptime:os.uptime()}}
 async function gpu(){const {stdout}=await run('nvidia-smi',['--query-gpu=name,utilization.gpu,memory.used,memory.total,temperature.gpu,power.draw','--format=csv,noheader,nounits'],{timeout:2300,maxBuffer:4096,windowsHide:true});const [name,...values]=stdout.trim().split(/\r?\n/)[0].split(',').map(x=>x.trim());const [util,used,total,temp,power]=values.map(x=>number(Number(x)));if(!name||util==null)throw Error();return {name:text(name),util,used,total,temp,power}}
-async function disk(){const result={};for(const drive of ['C','E'])try{const s=await statfs(drive+':\\');result[drive]={total:s.blocks*s.bsize,free:s.bavail*s.bsize}}catch{result[drive]=null}return result}
+async function disk(){const result={};for(const drive of ['C','D','E'])try{const s=await statfs(drive+':\\'),total=s.blocks*s.bsize,free=s.bavail*s.bsize;result[drive]={total,free,used:Math.max(0,total-free)}}catch{result[drive]=null}return result}
 async function work(){
  const probe=healthBridge();const [w,c]=await Promise.allSettled([probe('work_status',{compact:true}),probe('desktop_link_status')]);
  if(w.status!=='fulfilled'||!w.value?.counts)throw Error();

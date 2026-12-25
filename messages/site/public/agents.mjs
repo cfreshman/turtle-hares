@@ -4,6 +4,7 @@ import {get,put} from './store.mjs'
 const $=id=>document.getElementById(id)
 const el=(name,cls='',text='')=>{const n=document.createElement(name);n.className=cls;n.textContent=text;return n}
 const time=at=>new Date(at).toLocaleTimeString([],{hour:'numeric',minute:'2-digit'})
+export const agentSubtitle=row=>row.key?.startsWith('local/')&&typeof row.detail==='string'&&row.detail.trim()?row.detail.replace(/^Muse (Glimmer \d+(?:\.\d+)?) \d+(?:\.\d+)?B$/i,'$1'):row.host==='PC'?row.role:row.host
 const art=r=>r.role==='Coordinator'?'sun':r.role==='Local lead'?'planet':r.role==='Local worker'?'lightning':
  r.role==='Image'?'butterfly':r.role==='Speech'?'waveform':r.role==='Worker'?'shooting-star':'sparkle'
 function portrait(row,photo){
@@ -283,7 +284,7 @@ export function agentsPanel({keys,api,send,openImage,openVoice,work=()=>[],track
          }
          button.onclick=()=>{listPosition=list.scrollTop;returnEntry=row.key;focus=row.key;draw();list.scrollTop=0}
          const summary=el('span','agentSummary')
-         summary.append(el('b','',row.name),el('span','',toolLabel(row)?toolLabel(row)+' / '+row.host:row.host==='PC'?row.role:row.host))
+         summary.append(el('b','',row.name),el('span','',toolLabel(row)?toolLabel(row)+' / '+row.host:agentSubtitle(row)))
          const status=el('span','agentState',fresh()?row.phase||row.status:'Last known')
          button.classList.toggle('busy',!!row.busy&&!!fresh())
          button.append(portrait(row,photos.get(row.key)),summary,status)

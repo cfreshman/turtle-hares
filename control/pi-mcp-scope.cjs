@@ -4,7 +4,7 @@
 const scopes=Object.freeze({
   automation_manage:'job',station_message:'job',timer_create:'job',alarm_create:'job',timer_list:'job',timer_cancel:'job',timer_rename:'job',timer_sound:'job',talk:'job',
   lights_status:'job',lights_set:'job',lights_spectrum:'job',
-  spotify_now_playing:'job',spotify_status:'job',spotify_control:'job',
+  spotify_now_playing:'job',spotify_status:'job',spotify_control:'job',music_status:'job',music_control:'job',
   public_api_research:'job',public_api_image:'job',public_api_analyze:'job',
   recall_chat:'job',read:'id',work_checkpoint:'id',controller_reply:'idReply',
   handoff_status:'id',handler_status:'id',chat_diagnostics:'message',

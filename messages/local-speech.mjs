@@ -91,7 +91,7 @@ import json,sys,wave
 import numpy as np
 from supertonic import TTS
 job=json.load(sys.stdin)
-tts=TTS(model='supertonic-3',model_dir='model',auto_download=False,intra_op_num_threads=2,inter_op_num_threads=1)
+tts=TTS(model='supertonic-3',model_dir=sys.argv[2] if len(sys.argv)>2 else 'model',auto_download=False,intra_op_num_threads=2,inter_op_num_threads=1)
 style=tts.get_voice_style(job['voice'])
 parts=[]
 for i,line in enumerate(job['parts']):

@@ -7,7 +7,8 @@ import {desktopLabel} from './models.mjs'
 export const shortRef=key=>'a_'+createHash('sha256').update('phone-recipient/'+key).digest('hex').slice(0,12)
 export const addressLabel=s=>String(s||'').toLowerCase().replace(/[·,()/._–—-]+/g,' ').replace(/\s+/g,' ').trim()
 const extra={
- 'local/qwen4':['qwen','qwen4','qwen 4','quen','quen 4','gwen','gwen 4','turtle'],
+ 'local/qwen4':['qwen','qwen4','qwen 4','quen','quen 4','gwen','gwen 4'],
+ 'local/glimmer':['glimmer','muse glimmer','muse','turtle'],
  'local/spark4':['spark','spark4','spark 4','spark x2.6'],
  'worker/gpt-6-luna/low/low':['luna','luna low','luna lo','lunar light','luna lite','luna light','luna medium','lunar medium','lunar max'],
  'worker/gpt-6.2-sol/default/medium':['sol medium','sol light','soul light','sol lite','soul lite','soul medium'],

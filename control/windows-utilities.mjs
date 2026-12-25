@@ -1,3 +1,4 @@
+import modelPaths from '../config/model-paths.cjs'
 // Windows utilities are local-only. Use CPU backends so independent GPU
 // work is not evicted when a Mac goes offline.
 import {join,resolve} from 'node:path'
@@ -15,7 +16,7 @@ const base=join(process.env.LOCALAPPDATA||tmpdir(),'OrbitLocal')
 const root=fileURLToPath(new URL('../',import.meta.url))
 const voice=join(base,'backup','speech')
 const py=join(voice,'env','Scripts','python.exe')
-const art=join(base,'dream'),tool=join(art,'cpu','sd-cli.exe'),weights=join(art,'DreamShaper8_LCM.safetensors')
+const art=join(base,'dream'),tool=join(art,'cpu','sd-cli.exe'),weights=join(modelPaths().dream,'DreamShaper8_LCM.safetensors'),ttsWeights=modelPaths().tts
 const exists=async path=>!!(await stat(path).catch(()=>null))?.isFile()
 const prepare=async fn=>{
  const dir=await mkdtemp(join(tmpdir(),'th-windows-'))
@@ -45,7 +46,7 @@ export async function windowsSpeech(p,signal){
  return prepare(async dir=>{
    const out=join(dir,'audio.wav')
    const input=spec.sample?{voice:spec.voice,parts:[{text:sample,speed:1,pauseMs:0}]}:spec
-   await python(py,['-I','-B','-c',synth,out],input,voice,signal)
+   await python(py,['-I','-B','-c',synth,out,ttsWeights],input,voice,signal)
    return audioFile(out,dir,signal)
  })
 }
@@ -82,8 +83,8 @@ export async function windowsReady(){
  const files=['vocoder.onnx','duration_predictor.onnx','text_encoder.onnx','vector_estimator.onnx','tts.json','unicode_indexer.json']
  const voices=['M','F'].flatMap(prefix=>[1,2,3,4,5].map(i=>prefix+i+'.json'))
  const speech=await exists(py)&&(await Promise.all([
-   ...files.map(name=>exists(join(voice,'model','onnx',name))),
-   ...voices.map(name=>exists(join(voice,'model','voice_styles',name)))
+   ...files.map(name=>exists(join(ttsWeights,'onnx',name))),
+   ...voices.map(name=>exists(join(ttsWeights,'voice_styles',name)))
  ])).every(Boolean)
  const personal=await exists(join(root,'work','lux-tts','env','Scripts','python.exe'))&&await exists(join(root,'work','lux-tts','models','lux','vocoder','vocos.bin'))
  const image=await exists(tool)&&await exists(weights)

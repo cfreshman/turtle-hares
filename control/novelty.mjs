@@ -1,16 +1,18 @@
+import modelPaths from '../config/model-paths.cjs'
 // Local comparison. Recall may also send sealed, quantized search vectors to the paired indexing station.
 import {createRequire} from 'node:module'
 import {join} from 'node:path'
 import {createHash} from 'node:crypto'
 const dir=join(process.env.LOCALAPPDATA,'OrbitLocal','dream','semantics')
 const use=createRequire(join(dir,'package.json'))
+const weights=join(modelPaths().dream,'semantics')
 const cache=new Map()
 let loaded
 async function load(){
  const ort=use('onnxruntime-node')
  const {Tokenizer}=use('@huggingface/tokenizers')
- const tokenizer=new Tokenizer(use('./tokenizer.json'),use('./tokenizer_config.json'))
- const model=await ort.InferenceSession.create(join(dir,'model_quantized.onnx'),{intraOpNumThreads:2,interOpNumThreads:1,executionProviders:['cpu']})
+ const tokenizer=new Tokenizer(use(join(weights,'tokenizer.json')),use(join(weights,'tokenizer_config.json')))
+ const model=await ort.InferenceSession.create(join(weights,'model_quantized.onnx'),{intraOpNumThreads:2,interOpNumThreads:1,executionProviders:['cpu']})
  return {model,tokenizer,ort}
 }
 export async function embed(text,signal){

@@ -406,8 +406,8 @@ export function createDesk({db,read,write,mobile,models,core=()=>[],continuity,o
       delete j.routeTurns
       delete j.voiceReply
       if(!matches(j,t))return cancel(j,log)
-      preferLocal=!!(choice.local&&lead?.id==='qwen4'&&t.target==='auto'&&!onlyLocal&&!historyRequest(j.query)&&(!choice.target||choice.target.key==='local/qwen4'))
-      if(preferLocal&&choice.target?.key==='local/qwen4')j.phone.localSession=choice.target.key
+      preferLocal=!!(choice.local&&lead?.id&&t.target==='auto'&&!onlyLocal&&!historyRequest(j.query)&&(!choice.target||choice.target.key==='local/'+lead.id))
+      if(preferLocal&&choice.target?.key==='local/'+lead.id)j.phone.localSession=choice.target.key
       linkedWork=preferLocal?choice.context:undefined
       j.handled={reason:choice.reason,prior:choice.id,ms:Date.now()-started,actor:choice.target?.row.name||(preferLocal?localAgentName(lead.id,lead.name):choice.worker?.actor),recipient:choice.recipient,agentCount:choice.judgment?.agentCount,
         contextTurns:choice.judgment?.contextTurns,fallback:choice.fallback,

@@ -1,3 +1,4 @@
+import modelPaths from './config/model-paths.cjs'
 // Each backend is a short-lived child of turtle-hares.
 import {spawn} from 'node:child_process';
 import {statSync,mkdirSync} from 'node:fs';
@@ -21,22 +22,26 @@ import {idleDeadline} from './control/chat-headroom.mjs';
 import {homedir,setPriority,constants as osConstants} from 'node:os';
 
 const root=join(process.env.LOCALAPPDATA,'OrbitLocal');
+const weights=modelPaths();
 const cache=join(root,'context');
 mkdirSync(cache,{recursive:true});
 // Use the already installed GGUF as a lightweight control, without starting its original host.
-const baseline=join(homedir(),'.ollama','models','blobs','sha256-dde5aa3fc5ffc17176b5e8bdc82f587b24b2678c6c66101bf7da77af9f7ccdff');
-const qwen=part=>join(root,'Qwen4-35B-A3B-Ora-2.6bpw-0000'+part+'-of-00002.gguf');
+const baseline=join(weights.ollama,'blobs','sha256-dde5aa3fc5ffc17176b5e8bdc82f587b24b2678c6c66101bf7da77af9f7ccdff');
+const qwen=part=>join(weights.llm,'Qwen4-35B-A3B-Ora-2.6bpw-0000'+part+'-of-00002.gguf');
 const models=[
   {id:'qwen4',name:'Qwen4 35B-A3B',caption:'Reasoning & coding',quant:'Ora 2.6 bpw',think:true,
     paths:[qwen(1),qwen(2)],sizes:[11868602656,11520258240],runtime:'llama',
     idleArgs:['--lazy-mode','on','--n-cpu-moe','39','-ngl','99','--no-repack'],
     args:['--lazy-mode','on','--n-cpu-moe','31','-ngl','99','--no-repack']},
+  {id:'glimmer',name:'Muse Glimmer 1.5 30B',preferred:true,caption:'Dense local reasoning',quant:'GSQ-RCO IQ2_S',think:true,
+    contexts:[8192,2048],paths:[join(weights.llm,'Muse-Glimmer-1.5-30B-GSQ-RCO-IQ2_S.gguf')],sizes:[11805729024],runtime:'llama',
+    args:['--lazy-mode','on','-ngl','36','--no-repack','-fit','off']},
   {id:'spark4',name:'Spark-X2.6 4B',workerName:'Spark 4B',worker:true,preferred:true,caption:'Coding & parallel work',think:true,quant:'Q4_K_M',
-    contexts:[65536,32768,16384],paths:[join(root,'Spark-X2.6-4B-Q4_K_M.gguf')],sizes:[3543441312],runtime:'llama',args:['-ngl','99']},
+    contexts:[65536,32768,16384],paths:[join(weights.llm,'Spark-X2.6-4B-Q4_K_M.gguf')],sizes:[3543441312],runtime:'llama',args:['-ngl','99']},
   {id:'spark17',name:'Spark-X2.6 1.7B',workerName:'Spark 1.7B',worker:true,caption:'Short drafts · experimental',think:true,quant:'Q4_K_M',
-    contexts:[32768,65536,131072],paths:[join(root,'Spark-X2.6-1.7B-Q4_K_M.gguf')],sizes:[1768720512],runtime:'llama',args:['-ngl','99']},
+    contexts:[32768,65536,131072],paths:[join(weights.llm,'Spark-X2.6-1.7B-Q4_K_M.gguf')],sizes:[1768720512],runtime:'llama',args:['-ngl','99']},
   {id:'bonsai',name:'Bonsai 2.5 27B',retired:true,caption:'Legacy model',quant:'PTQ1_0',think:true,
-    paths:[join(root,'Ternary-Bonsai-2.5-27B-PTQ1_0.gguf')],sizes:[5993834848],runtime:'prism',
+    paths:[join(weights.llm,'Ternary-Bonsai-2.5-27B-PTQ1_0.gguf')],sizes:[5993834848],runtime:'prism',
     args:['-ngl','54']},
   {id:'llama',name:'Llama 3.2 3B',retired:true,caption:'Legacy model',quant:'Q4_K_M',think:false,
     paths:[baseline],sizes:[2019377376],runtime:'llama',args:['-ngl','99']}
@@ -52,9 +57,9 @@ function windows(m){
 }
 function installation(m){
   if(m.worker||m.retired)return {};
-  const pieces=m.id==='qwen4'?['qwen1.part','qwen2.part']:['bonsai.part'];
+  const pieces=m.id==='qwen4'?['qwen1.part','qwen2.part']:[];
   const local=path=>statSync(path,{throwIfNoEntry:false})?.size||0;
-  const bytes=m.paths.reduce((sum,path,i)=>sum+Math.min(m.sizes[i],local(path)||local(fileURLToPath(new URL('./work/'+pieces[i],import.meta.url)))),0);
+  const bytes=m.paths.reduce((sum,path,i)=>sum+Math.min(m.sizes[i],local(path)||(pieces[i]?local(fileURLToPath(new URL('./work/'+pieces[i],import.meta.url))):0)),0);
   const total=m.sizes.reduce((sum,size)=>sum+size,0);
   const long=m.id==='qwen4';
   return {bytes,percent:Math.floor(bytes/total*100),pending:bytes<total?(bytes?'Downloading':'Not installed'):
@@ -158,20 +163,21 @@ async function start(model,ctx,signal,send,slots=1){
   const address='http://127.0.0.1:'+port;
   const token=randomUUID();
   const long=model.id==='qwen4'&&ctx===1048576;
-  const precision=long||(model.id==='spark4'&&ctx>32768)?'q4_0':'q8_0';
+  const glimmer=model.id==='glimmer';
+  const precision=glimmer?'f16':long||(model.id==='spark4'&&ctx>32768)?'q4_0':'q8_0';
   const tuning=long?['--lazy-mode','on','--n-cpu-moe','34','-ngl','99','--no-repack',
     '--kv-ssd','--kv-ram-mib','128','--kv-ssd-dir',cache]:model.args;
   const args=['-m',model.paths[0],'--alias',model.id,'--host','127.0.0.1','--port',String(port),
-    '--offline','--no-webui','--no-mmproj','--no-warmup','--jinja','--reasoning-format','deepseek',
-    '-np',String(slots),'-c',String(ctx*slots),'-t','6','-tb','6','-b','256','-ub',long?'32':model.worker&&ctx>=65536?'64':'128','-fa','on',
-    '-ctk',precision,'-ctv',precision,'--load-mode','mmap','--cache-ram','0','--ctx-checkpoints',long?'0':'2',
+    '--offline','--no-webui','--no-mmproj','--no-warmup','--jinja',...(glimmer?['--reasoning-effort','low']:['--reasoning-format','deepseek']),
+    '-np',String(slots),'-c',String(ctx*slots),'-t',glimmer?'4':'6','-tb',glimmer?'4':'6','-b',glimmer?'64':'256','-ub',glimmer||long?'32':model.worker&&ctx>=65536?'64':'128','-fa',glimmer?'auto':'on',
+    '-ctk',precision,'-ctv',precision,'--load-mode','mmap','--cache-ram','0','--ctx-checkpoints',glimmer||long?'0':'2',
     '--no-context-shift',...tuning];
   const cuda13=join(root,'prism');
   const cuda12=join(process.env.CUDA_PATH || 'C:\\Program Files\\NVIDIA GPU Computing Toolkit\\CUDA\\v12.6','bin');
   const child=spawn(exe(model,long),args,{cwd:root,windowsHide:true,stdio:['ignore','ignore','pipe'],
     env:{...process.env,LLAMA_API_KEY:token,Path:(model.runtime==='prism'?cuda13:cuda12)+';'+process.env.Path}});
   // Keep the interactive desktop, relay and codecs ahead of background Qwen work.
-  if(model.id==='qwen4')child.once('spawn',()=>{try{setPriority(child.pid,osConstants.priority.PRIORITY_BELOW_NORMAL)}catch{}})
+  if(model.id==='qwen4'||glimmer)child.once('spawn',()=>{try{setPriority(child.pid,osConstants.priority.PRIORITY_BELOW_NORMAL)}catch{}})
   const state={id:model.id,ctx,slots,address,process:child,headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},ready:false};
   current=state;
   let problem=null;
@@ -304,6 +310,7 @@ export async function compactSharedConversation({turns,previousSummary='',signal
   return {summary:summary.trim(),tokens:used,targetTokens,model:model.id,context};
 }
 function optionsFor(body){
+  if(body.model==='glimmer')return {reasoning_effort:body.think?(['low','medium','high','xhigh'].includes(body.effort)?body.effort:'high'):'low'};
   if(body.model==='spark4'||body.model==='spark17'){
     return body.think?{enable_thinking:true,reasoning_effort:body.effort==='xhigh'?'high':'low'}:{enable_thinking:false};
   }
@@ -509,7 +516,7 @@ export async function decidePhone({query,dictated,quote,reply,recent,historySumm
 }
 async function infer({model,state,body,messages,free,signal,send,max=Infinity,schema,tools}){
   const think=model.think&&body.think;
-  const maxTokens=Math.min(max,free,think?12288:4096);
+  const maxTokens=model.id==='glimmer'?Math.min(max,free):Math.min(max,free,think?12288:4096);
   if(maxTokens<128)throw Error('Leave more space in the context window for a reply.');
   const request={model:model.id,messages,stream:true,stream_options:{include_usage:true},
     temperature:body.temperature,max_tokens:maxTokens,return_progress:true,timings_per_token:false};
@@ -518,8 +525,8 @@ async function infer({model,state,body,messages,free,signal,send,max=Infinity,sc
   if(Number.isInteger(body.slotIndex)&&state.slots>1)request.id_slot=body.slotIndex;
   if(model.think){
     request.chat_template_kwargs=optionsFor({...body,model:model.id,think});
-    Object.assign(request,{top_k:20,top_p:think||model.worker?0.95:0.8,min_p:0,repeat_penalty:1,presence_penalty:think||model.worker?0:1.5});
-    if(think){
+    Object.assign(request,model.id==='glimmer'?{top_k:64,top_p:0.95,min_p:0,repeat_penalty:1,presence_penalty:0}:{top_k:20,top_p:think||model.worker?0.95:0.8,min_p:0,repeat_penalty:1,presence_penalty:think||model.worker?0:1.5});
+    if(think&&model.id!=='glimmer'){
       const cap=Math.max(64,maxTokens-Math.min(1536,Math.floor(maxTokens/3)));
       if(model.worker){
         request.reasoning_budget=request.thinking_budget_tokens=Math.min(cap,body.effort==='xhigh'?2048:body.workerTurn?160:512);

@@ -1,3 +1,4 @@
+import modelPaths from '../config/model-paths.cjs'
 import {spawn,execFile} from 'node:child_process'
 import {existsSync} from 'node:fs'
 import {join} from 'node:path'
@@ -5,6 +6,7 @@ import {createInterface} from 'node:readline'
 import {promisify} from 'node:util'
 import {setTimeout as delay} from 'node:timers/promises'
 const root=join(process.env.LOCALAPPDATA,'OrbitLocal','speech')
+const weights=modelPaths().speech
 const bin=join(root,'cuda-b5907','Release')
 const exe=join(bin,'th-speech-long.exe')
 const available=async()=>{
@@ -29,7 +31,7 @@ export async function parkSpeech(){
   retire()
 }
 function startWorker(model){
-  const child=spawn(exe,[join(root,model),'cuda','greedy'],{
+  const child=spawn(exe,[join(weights,model),'cuda','greedy'],{
     cwd:bin,windowsHide:true,stdio:['pipe','pipe','ignore'],
     env:{SystemRoot:process.env.SystemRoot,LOCALAPPDATA:process.env.LOCALAPPDATA,
       APPDATA:process.env.APPDATA,TEMP:process.env.TEMP,USERPROFILE:process.env.USERPROFILE,Path:join(process.env.SystemRoot,'System32')}
@@ -79,7 +81,7 @@ export function warmSpeech(){
     const free=await available()
     if(version!==epoch||free<835||!Number.isFinite(free))return null
     const model=free>=1950?'ggml-large-v3-turbo-q5_0.bin':'ggml-small.en-q5_1.bin'
-    if(!existsSync(join(root,model)))return null
+    if(!existsSync(join(weights,model)))return null
     const worker=engine=startWorker(model)
     await worker.ready
     if(version!==epoch)return null

@@ -2,7 +2,8 @@
 // Keep the recognizer loaded between short dictations, with a fresh stream per recording.
 const {join}=require('node:path')
 const {OnlineRecognizer}=require('sherpa-onnx-node')
-const root=join(process.env.LOCALAPPDATA,'OrbitLocal','speech','sherpa-onnx-nemo-streaming-fast-conformer-transducer-en-80ms-int8')
+const modelPaths=require('../config/model-paths.cjs')
+const root=join(modelPaths().speech,'sherpa-onnx-nemo-streaming-fast-conformer-transducer-en-80ms-int8')
 const file=n=>join(root,n)
 const model=new OnlineRecognizer({
   featConfig:{sampleRate:16000,featureDim:80},

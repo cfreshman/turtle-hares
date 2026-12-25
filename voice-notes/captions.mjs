@@ -1,3 +1,4 @@
+import modelPaths from '../config/model-paths.cjs'
 import {execFile} from 'node:child_process'
 import {mkdtemp,readFile,rm,writeFile} from 'node:fs/promises'
 import {tmpdir} from 'node:os'
@@ -189,7 +190,7 @@ async function readCaptionWords(audio,seconds,script){
    await run('ffmpeg',['-v','error','-nostdin','-protocol_whitelist','file,pipe','-f',formats[audio.type],'-i',source,
      '-map','0:a:0','-t',String(seconds),'-ac','1','-ar','16000','-c:a','pcm_s16le',wav],{windowsHide:true,timeout:90000})
    const read=async (model,attention)=>{
-     await run(join(speech,'b5907','Release','whisper-cli.exe'),['-m',join(speech,model),
+     await run(join(speech,'b5907','Release','whisper-cli.exe'),['-m',join(modelPaths().speech,model),
        '-np','-ng','-l','en','-t','4','-bs','1','-bo','1','-nf',
        ...(attention?['-nfa','-dtw',attention]:['-sow','-ml','1']),'-ojf','-of',output,'-f',wav],{
        cwd:speech,windowsHide:true,timeout:120000,env:{SystemRoot:process.env.SystemRoot,Path:join(process.env.SystemRoot,'System32')}})

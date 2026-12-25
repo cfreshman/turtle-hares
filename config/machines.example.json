@@ -28,5 +28,6 @@
   "stationWeatherPoints": "https://api.weather.gov/points/CONFIGURE",
   "stationWeatherObservations": "https://api.weather.gov/stations/CONFIGURE",
   "stationPiHostKeyAlias": "192.0.2.10",
-  "stationPiSshTarget": "owner@192.0.2.10"
+  "stationPiSshTarget": "owner@192.0.2.10",
+  "modelWeightsRoot": null
 }

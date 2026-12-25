@@ -1,5 +1,6 @@
+import {playMusicSource} from './music-control.mjs'
 const operations={
- play:'Resume or play the current music source. No named track, artist, album, station or other content selection.',
+ play:'Resume or play the current music source, or explicitly named Spotify or Webcast source. No named track, artist, album, station or other content selection.',
  pause:'Pause the current music source.',
  next:'Skip forward or go to the next item.',
  previous:'Go to the previous item.',
@@ -48,11 +49,13 @@ const modes={
 }
 export function quickQuestions(message){
  const levels=volumeCandidates(message),parts=quickParts(message)
+ const namedSources=Object.fromEntries([["spotify","Spotify"],["webcast","Webcast"]].filter(([key])=>new RegExp("\\b"+key+"\\b","i").test(message)))
  const questions={
-  quickApplies:{type:'noul',instructions:'Does the new message itself ask the interface to carry out one immediate current-music operation, either alone or in a distinct independent clause alongside an agent request: Play/resume, Pause, Next/skip, Previous, or setting absolute volume? A volume request without a specified level also qualifies. Do not count named content selection, relative volume changes, statements/questions about controls or coding, pausing an agent or task, a media request itself addressed to a particular agent, or a media command that cannot be separated from another request. Judge the whole message, not an isolated phrase.'},
+  quickApplies:{type:'noul',instructions:'Does the new message itself ask the interface to carry out one immediate current-music operation (including explicitly named Spotify or Webcast as the source), either alone or in a distinct independent clause alongside an agent request: Play/resume, Pause, Next/skip, Previous, or setting absolute volume? A volume request without a specified level also qualifies. Do not count named content selection, relative volume changes, statements/questions about controls or coding, pausing an agent or task, a media request itself addressed to a particular agent, or a media command that cannot be separated from another request. Judge the whole message, not an isolated phrase.'},
   quickOperation:{type:'choice',instructions:'Which one current-music operation does the new message ask the interface to do?',criteria:operations},
   quickMode:{type:'choice',instructions:'Is the requested media operation alone, a separate action followed by a distinct agent task, or ordinary routing?',criteria:modes}
  }
+ if(Object.keys(namedSources).length)questions.quickSource={type:"choice",instructions:"For Play only, choose the explicitly requested music source in the media command. Choose current if no source was requested; do not use a source in a different clause.",criteria:{current:"Current music source",...namedSources}}
  if(Object.keys(levels).length){
    questions.quickLevel={type:'noul',instructions:'Does the new message explicitly specify an absolute target volume represented by one of the listed quickLevels? Do not use a previous level, relative change, count, date, or number not requested as target volume.'}
    if(Object.keys(levels).length>1)questions.quickVolume={type:'choice',instructions:'Which of quickLevels is the explicitly requested absolute target volume?',criteria:levels}
@@ -73,6 +76,11 @@ export function quickDecision(answers,questions,levels={},parts={}){
    if(!key)return null
    forward=parts[key]
  }
+ if(action==='play'&&questions.quickSource){
+   const source=choose(answers.quickSource,questions.quickSource.criteria)
+   if(!source)return null
+   if(source!=='current'){if(forward&&!new RegExp('\\b'+source+'\\b','i').test(forward.command))return null;return {action,source,...(forward?{forward}:{})}}
+ }
  if(action!=='volume')return {action,...(forward?{forward}:{})}
  let value=null
  if(questions.quickLevel&&yes(answers.quickLevel)>=.84){
@@ -91,13 +99,14 @@ export function quickForRouting(judgment){
 export function validQuick(command){
  if(!command||typeof command!=='object'||Array.isArray(command)||!Object.hasOwn(operations,command.action))return false
  if(command.action==='volume')return (command.value===null||bounded(command.value))&&Object.keys(command).every(k=>['action','value'].includes(k))
+ if(command.action==='play'&&command.source!==undefined)return ['spotify','webcast'].includes(command.source)&&Object.keys(command).every(k=>['action','source'].includes(k))
  return command.value===undefined&&Object.keys(command).every(k=>k==='action')
 }
 export async function executeQuickMedia(command,control){
  if(!validQuick(command))return {ok:false,body:'Rain could not confirm that control.'}
  if(command.action==='volume'&&command.value===null)return {ok:true,body:'What volume, from 0 to 100%?'}
  try{
-   const state=await control(command.action,command.value)
+   const state=command.action==='play'&&command.source?await playMusicSource(control,command.source):await control(command.action,command.value)
    if(!state||typeof state!=='object')throw Error('No result')
    if(command.action==='play'){
      if(state.state==='playing')return {ok:true,body:'Playing.'}
@@ -113,5 +122,5 @@ export async function executeQuickMedia(command,control){
      return {ok:true,body:'Volume is '+state.volume+'%.'}
    }
    return {ok:true,body:command.action==='next'?'Skipped.':'Previous.'}
- }catch{return {ok:false,body:'Rain could not confirm that control.'}}
+ }catch(error){return {ok:false,body:error?.message==='Which Webcast station? Give its @handle.'?error.message:'Rain could not confirm that control.'}}
 }

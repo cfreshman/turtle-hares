@@ -1,3 +1,4 @@
+import modelPaths from '../config/model-paths.cjs'
 import {spawn} from 'node:child_process'
 import {join} from 'node:path'
 import {gpuSpeech} from './gpu-speech.mjs'
@@ -49,7 +50,7 @@ async function decodeCPU(pcm,progress){
   wav.writeUInt16LE(1,20);wav.writeUInt16LE(1,22);wav.writeUInt32LE(16000,24);wav.writeUInt32LE(32000,28)
   wav.writeUInt16LE(2,32);wav.writeUInt16LE(16,34);wav.write('data',36);wav.writeUInt32LE(pcm.length,40)
   return await new Promise((resolve,reject)=>{
-    const p=spawn(join(dir,'b5907','Release','whisper-cli.exe'),['-m',join(dir,'ggml-small.en-q5_1.bin'),'-np','-nt','-ng','-l','en','-t','4','-bs','1','-bo','1','-nf','-pp','-otxt','-of','-','-f','-'],{
+    const p=spawn(join(dir,'b5907','Release','whisper-cli.exe'),['-m',join(modelPaths().speech,'ggml-small.en-q5_1.bin'),'-np','-nt','-ng','-l','en','-t','4','-bs','1','-bo','1','-nf','-pp','-otxt','-of','-','-f','-'],{
       windowsHide:true,cwd:dir,timeout:660000,stdio:['pipe','pipe','pipe'],env:{SystemRoot:process.env.SystemRoot,Path:join(process.env.SystemRoot,'System32')}})
     p.stderr.on('data',d=>{for(const m of String(d).matchAll(/progress\s*=\s*(\d+)%/g))progress?.(+m[1])})
     let output=''

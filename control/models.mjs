@@ -16,7 +16,7 @@ export const isSolLight=p=>p?.model==='gpt-6.2-sol'&&p.slot==='default'&&['low',
 export const secondAstra=p=>p?.slot==='repo-discovery'&&p?.model?.endsWith('-astra')
 export const workerName=p=>secondAstra(p)?'Repo Scout':isLunaLight(p)?({low:'Luna Light',medium:'Luna Medium',max:'Luna Max'}[p.thinking]):isSolLight(p)?(p.thinking==='medium'?'Horse':'Sol Light'):p?.actor||desktopLabel(p?.model)
 
-export const localAgentName=(id,name)=>id==='qwen4'?'Turtle':id==='spark4'?'Hares':name?.split(' ')[0]||id
+export const localAgentName=(id,name)=>id==='qwen4'?'Qwen4':id==='spark4'?'Hares':id==='glimmer'?'Turtle':name?.split(' ')[0]||id
 
 export function desktopLabel(model){
   const label=model?.split('-').at(-1)

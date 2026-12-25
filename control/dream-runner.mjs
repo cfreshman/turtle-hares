@@ -1,3 +1,4 @@
+import modelPaths from '../config/model-paths.cjs'
 import {spawn} from 'node:child_process'
 import {dreamMinutes,validLifetime} from '../messages/public/dream-time.mjs'
 import {createServer} from 'node:net'
@@ -138,7 +139,7 @@ async function render(prompt,signal){
   const dir=await mkdtemp(join(tmpdir(),'th-landscape-'))
   const output=join(dir,'image.png')
   try{
-    const proc=child(join(art,'cpu','sd-cli.exe'),['-m',join(art,'DreamShaper8_LCM.safetensors'),
+    const proc=child(join(art,'cpu','sd-cli.exe'),['-m',join(modelPaths().dream,'DreamShaper8_LCM.safetensors'),
       '-W','416','-H','224','--sampling-method','lcm','--steps','4','--cfg-scale','1.2',
       '-t','3','-p',prompt,'-n','people, bodies, portraits, text, letters, signatures, watermarks, screenshots, UI mockups, diagrams, clutter','-o',output],signal)
     const code=await proc.end

@@ -67,7 +67,12 @@ export async function openPairedDurable({sdk,context,pi,runtime,profile,db,owner
  const harness=await sdk.Harness.open(storage,{models:runtime,registry:binding.registry},context);
  let root;
  try{
-   root=await harness.root(context,{agent:{model:{provider:profile.provider,modelId:profile.model},thinkingLevel:profile.thinking||'off',cwd:profile.workspace,instructions:binding.instructions},...(manager?{init:nativeSessionInit(pi,manager)}:{})});
+   const thinkingLevel=profile.thinking||'off';
+   root=await harness.root(context,{agent:{model:{provider:profile.provider,modelId:profile.model},thinkingLevel,cwd:profile.workspace,instructions:binding.instructions},...(manager?{init:nativeSessionInit(pi,manager)}:{})});
+   // The SDK ignores root creation options when this conversation already exists.
+   const agent=await root.agent(context);
+   check();
+   if(agent.thinkingLevel!==thinkingLevel)await root.configure({thinkingLevel},context);
    check();
  }catch(error){await harness.close(context);throw error}
  let closed=false;

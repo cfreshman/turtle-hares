@@ -1,7 +1,7 @@
 import {machine as thMachineConfig} from '../../config/machines.mjs'
 import {proxyFeatureStream,wantsFeatureStream} from './feature-stream.mjs';
 import http from 'node:http';
-import {readFile} from 'node:fs/promises';
+import {readFile,open} from 'node:fs/promises';
 import {join,dirname} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {loadDesk} from '../../messages/credentials.mjs';
@@ -53,6 +53,14 @@ function mergeTalkProjection(observed,localProjection){
  return primary?{...primary,queue:rows.slice(1),failedIds}:failedIds.length?{queue:[],failedIds}:null
 }
 
+
+// Dedicated local read-only projection. Never consume model logs or raw tool payloads.
+async function readGlimmerEvents(){
+ let file;try{file=await open(join(here,'..','..','work','glimmer-station-events.json'),'r');const info=await file.stat();if(!info.isFile()||info.size>65536)return {events:[]};const buffer=Buffer.alloc(info.size);const {bytesRead}=await file.read(buffer,0,buffer.length,0);if(bytesRead!==info.size)return {events:[]};const value=JSON.parse(buffer.toString('utf8'));const now=Date.now();if(!Array.isArray(value.events))return {events:[]};
+ return {run:typeof value.run==='string'&&/^[\w.:-]{1,160}$/.test(value.run)?value.run:null,events:value.events.slice(-40).filter(e=>e&&typeof e.id==='string'&&/^[\w.:-]{1,160}$/.test(e.id)&&Number.isFinite(e.at)&&e.at>now-600000&&e.at<=now+5000&&['output','tool','status'].includes(e.kind)&&typeof e.text==='string'&&e.text.trim()).map(e=>({id:e.id,at:e.at,kind:e.kind,text:e.text.replace(/\r\n?/g,'\n').replace(/[\x00-\x09\x0b-\x1f\x7f]/g,' ').slice(0,240)}))};
+ }catch{return {events:[]}}finally{await file?.close().catch(()=>{})}
+}
+
 const shared=new Set(['/api/audio','/api/features','/ambient.png','/particle.vert','/particle.frag','/font-sans.woff2','/font-mono.ttf','/logo.svg']);
 http.createServer(async(req,res)=>{
  if(req.method!=='GET'){res.writeHead(405);res.end();return}
@@ -62,6 +70,7 @@ http.createServer(async(req,res)=>{
  if(range){const m=/^bytes=(\d+)-(\d*)$/.exec(range);if(!m){res.writeHead(416,{'Content-Range':'bytes */'+video.length});res.end();return}start=Number(m[1]);end=m[2]?Math.min(Number(m[2]),end):end;if(start>end||start>=video.length){res.writeHead(416,{'Content-Range':'bytes */'+video.length});res.end();return}}
  const part=video.subarray(start,end+1),headers={'Content-Type':'video/mp4','Content-Length':part.length,'Accept-Ranges':'bytes','Cache-Control':'public,max-age=86400','X-Content-Type-Options':'nosniff'};if(range)headers['Content-Range']='bytes '+start+'-'+end+'/'+video.length;res.writeHead(range?206:200,headers);res.end(part);return
  }
+ else if(u.pathname==='/api/glimmer'){data=Buffer.from(JSON.stringify(await readGlimmerEvents()));type='application/json'}
  else if(u.pathname==='/api/iii'){const entry=iiiFeed();data=Buffer.from(JSON.stringify(entry));type='application/json'}
  else if(sources.has(u.pathname)){const f=sources.get(u.pathname);data=await readFile(join(here,f));type=mimes[f]}
  else if(u.pathname==='/api/status'){const r=await fetch(base+'/api/status',{redirect:'error',signal:AbortSignal.timeout(4000)});if(!r.ok)throw Error();const j=await r.json();if(j.board?.value)j.board.value.oldest=attention.value;j.boardAttention={at:attention.at,error:attention.error};j.agents=agents;j.providerUsage=providerUsage;j.recordings=recordings;j.stationMessage={value:await readStationMessage(local),at:Date.now(),error:false};data=Buffer.from(JSON.stringify(j));type='application/json'}

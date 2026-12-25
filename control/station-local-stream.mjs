@@ -1,0 +1,64 @@
+import {writeFile,rename,unlink} from 'node:fs/promises';
+import {randomUUID} from 'node:crypto';
+import {fileURLToPath} from 'node:url';
+const location=fileURLToPath(new URL('../work/glimmer-station-events.json',import.meta.url));
+const phase=new Set(['Starting','Reading prompt.','Thinking.','Writing.','Reading tool output.','Finished','Failed','Paused','Cancelled','Waiting for GPU','Needs input','Ready for Codex to review']);
+const toolName=/^[a-z][a-z0-9_]{0,63}$/;
+const secret=/(?:\b(?:sk-(?:proj-)?[A-Za-z0-9_-]{8,}|gh[pousr]_[A-Za-z0-9_]{8,}|github_pat_[A-Za-z0-9_]{8,}|AKIA[A-Z0-9]{12,})\b|\b(?:bearer|password|api[_ -]?key|secret|token)\s*[:=]\s*\S+|-----BEGIN [^-]+PRIVATE KEY-----[\s\S]*?-----END [^-]+PRIVATE KEY-----)/gi;
+const clean=s=>s.replace(secret,'[redacted]').replace(/[\x00-\x08\x0b-\x1f\x7f]/g,'');
+export function stationLocalStream({path=location,modelId='glimmer',clock=Date.now}={}){
+ let events=[],run=null,serial=0,pending=Promise.resolve(),timer,dirty=false,tail='',hidden=false,markup='',lastStage='';
+ function save(){
+   clearTimeout(timer);timer=null;if(!dirty)return pending;dirty=false;
+   const snapshot=JSON.stringify({modelId,run,events})+'\n';
+   pending=pending.then(async()=>{const tmp=path+'.'+randomUUID()+'.tmp';try{await writeFile(tmp,snapshot,{flag:'wx',mode:0o600});await rename(tmp,path)}finally{await unlink(tmp).catch(()=>{})}}).catch(()=>{});
+   return pending;
+ }
+ function mark(){dirty=true;if(!timer){timer=setTimeout(save,180);timer.unref?.()}}
+ function emit(kind,text){
+   if(!text)return;const prior=events.at(-1);
+   if(kind==='output'&&prior?.kind===kind&&prior.text.length<240){const count=240-prior.text.length;prior.text+=text.slice(0,count);prior.at=clock();text=text.slice(count)}
+   while(text){const slice=text.slice(0,240);events.push({id:String(++serial),at:clock(),kind,text:slice});text=text.slice(240)}
+   events=events.slice(-40);mark();
+ }
+ // Only the public content channel is supplied. Hold the unfinished word across
+ // token boundaries, so split credential-shaped strings can be redacted.
+ function publicText(text,ending=false){
+   markup+=text;
+   let plain='';
+   while(markup){
+     const p=markup.indexOf('<');
+     if(p<0){if(!hidden)plain+=markup;markup='';break}
+     if(!hidden)plain+=markup.slice(0,p);
+     markup=markup.slice(p);const end=markup.indexOf('>');
+     if(end<0&&!ending&&markup.length<40)break;
+     if(end<0){markup='';break}
+     const tag=markup.slice(0,end+1);markup=markup.slice(end+1);
+     if(/^<(?:think|analysis|reasoning)>$/i.test(tag))hidden=true;
+     else if(/^<\/(?:think|analysis|reasoning)>$/i.test(tag))hidden=false;
+     else if(!hidden)plain+=tag;
+   }
+   tail+=plain;
+   const match=tail.match(/\s+\S*$/);
+   const cut=ending?tail.length:match?match.index+match[0].length-(match[0].match(/\S*$/)?.[0].length||0):0;
+   if(cut){emit('output',clean(tail.slice(0,cut)));tail=tail.slice(cut)}
+   if(tail.length>2048)tail='[long token omitted]';
+ }
+ function status(text){if(text!==lastStage){lastStage=text;emit('status',text)}}
+ return {
+  begin(job){if(job.model!==modelId||job.type!=='local')return false;run=randomUUID();events=[];tail='';hidden=false;markup='';lastStage='';status('Starting');return true},
+  observe(event){if(!run)return;
+   if(typeof event.text==='string')publicText(event.text);
+   if(phase.has(event.stage))status(event.stage);
+   if(event.progress&&Number.isSafeInteger(event.progress.processed)&&Number.isSafeInteger(event.progress.total))status('Reading prompt.');
+   const tool=event.stationTool||event.workerEvent;
+   if(tool&&toolName.test(tool.name)){
+     publicText('',true);
+     if(tool.state==='running')emit('tool',tool.name+' · running');
+     else if(typeof tool.ok==='boolean')emit('tool',tool.name+(tool.ok?' · complete':' · failed'));
+   }
+  },
+  end(state){if(!run)return;publicText('',true);status(({completed:'Finished',failed:'Failed',paused:'Paused',cancelled:'Cancelled',queued:'Waiting for GPU',needs_input:'Needs input',awaiting_review:'Ready for Codex to review'})[state]||'Finished');run=null;return save()},
+  flush:save,
+ };
+}

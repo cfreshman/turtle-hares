@@ -734,7 +734,7 @@ body[data-station-solar-sim=true] .header,body[data-station-solar-sim=true] .ben
 #ai-codex-windows{display:grid;gap:3px}
 #ai-usage-status{color:var(--dim);font:500 10px/1.15 var(--sans)}
 @media(min-width:1800px) and (min-height:1040px){
- .output .storage-panel.footer{gap:6px;padding-top:15px;padding-bottom:14px}
+ .output .storage-panel.footer{gap:4px;padding-top:15px;padding-bottom:13px}
  .storage-panel h2{margin-bottom:2px}
  .storage-panel .foot-item{gap:4px 10px}
  .storage-panel .foot-item>span{font-size:23px}
@@ -746,3 +746,10 @@ body[data-station-solar-sim=true] .header,body[data-station-solar-sim=true] .ben
  .ai-usage-muted>b{font-size:17px}
  .ai-usage-row>span small,#ai-usage-status{font-size:11px}
 }
+
+/* Glimmer text directly over the visualizer. No card or separate layout. */
+.glimmer-console{position:absolute;z-index:5;inset:10px;overflow:hidden;pointer-events:none;text-align:left}
+.glimmer-console[hidden]{display:none!important}
+.glimmer-lines{height:100%;min-height:0;display:flex;flex-direction:column;justify-content:flex-start;overflow:hidden;gap:0}
+.glimmer-line{flex:none;color:#fff;font:400 13px/1.3 var(--mono);min-height:1.3em;overflow:hidden;white-space:pre;text-overflow:clip}
+@media(min-width:1800px) and (min-height:1040px){.glimmer-console{inset:14px}.glimmer-line{font-size:17px}}
