@@ -39,7 +39,7 @@ export async function listScopedThTools(client,{signal}={}){
  return [...items.values()];
 }
 
-export async function createScopedDurableMcp({sdk,pi,client,profile,owner,isCurrent,currentJobs,authorizeJob,search=searchToolCatalog,signal,observe,automationRun,authorizeAutomation}){
+export async function createScopedDurableMcp({sdk,pi,client,profile,owner,isCurrent,currentJobs,authorizeJob,search=searchToolCatalog,signal,observe,automationRun,authorizeAutomation,selectClient}){
  if(!uuid(profile?.id)||!validPiProvider(profile)||!owner?.device||typeof isCurrent!=='function'||typeof currentJobs!=='function'||typeof authorizeJob!=='function'||!sdk?.createRegistry||!sdk.defineTool||!sdk.defineExtension)throw Error('Existing paired identity and authorization required.');
  const check=()=>{if(!isCurrent())throw Error('Pairing changed.')};check();
  const note=(name,state,ok)=>{try{observe?.({stationTool:{name,state,...(typeof ok==='boolean'?{ok}:{})}})}catch{}};
@@ -58,7 +58,7 @@ export async function createScopedDurableMcp({sdk,pi,client,profile,owner,isCurr
    async execute(args,api,context){
      context.abortSignal?.throwIfAborted();await authorized(args);
      note(def.name,'running');let result;
-     try{result=await client.callTool({name:def.name,arguments:args},undefined,{signal:context.abortSignal,timeout:1800000});note(def.name,'complete',result.isError!==true)}catch(error){note(def.name,'complete',false);throw error}
+     try{const selected=selectClient?await selectClient(def.name,args):client;if(!selected)throw Error('No current tool route.');result=await selected.callTool({name:def.name,arguments:args},undefined,{signal:context.abortSignal,timeout:1800000});note(def.name,'complete',result.isError!==true)}catch(error){note(def.name,'complete',false);throw error}
      check();context.abortSignal?.throwIfAborted();
      const output=(result.content||[]).map(item=>item.type==='text'?{type:'text',text:item.text}:
        item.type==='image'&&['image/jpeg','image/png','image/webp','image/gif'].includes(item.mimeType)?{type:'image',mimeType:item.mimeType,data:item.data}:

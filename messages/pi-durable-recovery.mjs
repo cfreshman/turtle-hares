@@ -1,6 +1,7 @@
 // Read-only preflight, before Harness.open/submit/wait schedules anything.
 // Jobs are obtained through the existing PC paired-job store, never through a
 // model/tool argument. A refused recovery does not change either journal.
+import {findScheduledAdmission} from './pi-scheduled-admission.mjs';
 const uuid=id=>typeof id==='string'&&/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(id);
 // The ordinary paired reply is an exact receipt, not a model assertion or text.
 function matchingReply(db,owner,profile,job,request){
@@ -27,6 +28,8 @@ export async function inspectPairedRecovery({storage,context,db,owner,profile,co
    if(record.type!=='input'||!uuid(record.requestId)||byId.has(record.requestId)){conflicts.push('Unexpected or duplicate Durable admission');continue}
    byId.set(record.requestId,record);
    if(!['queued','placed'].includes(record.status))continue;
+   const scheduled=findScheduledAdmission(db,owner.device,conversation,record.requestId);
+   if(scheduled&&scheduled.profile===profile.id){conflicts.push('Interrupted scheduled input requires reconciliation; no automatic replay');continue}
    if(!startedIds.has(record.requestId)){conflicts.push('Pending Durable admission has no paired started receipt');continue}
    const job=await lookupJob(record.requestId);check();
    if(!job||job.id!==record.requestId||job.phone?.device!==owner.device||job.desktop?.worker?.kind!=='pi'||job.desktop.worker.threadId!==profile.id||job.desktop.worker.model!==profile.model||await eligible(job)!==true){conflicts.push('Pending paired request is closed or reassigned');continue}

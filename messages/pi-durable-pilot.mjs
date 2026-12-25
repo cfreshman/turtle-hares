@@ -5,6 +5,7 @@ import {openPairedDurable} from './pi-durable-adapter.mjs';
 import {createScopedDurableMcp,openExistingThMcp} from './pi-durable-mcp.mjs';
 import {inspectPairedRecovery,settleAnsweredDurableReceipts} from './pi-durable-recovery.mjs';
 import {piDiagnosticError} from '../control/chat-diagnostics.mjs';
+import {SCHEDULED_RECOVERY_CONFLICT,SCHEDULED_RECOVERY_MESSAGE} from './pi-scheduled-admission.mjs';
 import {isLocalPiProfile} from './pi-local-provider.mjs';
 const root=fileURLToPath(new URL('..',import.meta.url));
 const installed=join(root,'work','dot-pi-durable','node_modules','@earendil-works');
@@ -30,6 +31,7 @@ export async function openDurablePilot({pi,runtime,profile,db,owner,conversation
        const options={storage,context,db,owner,profile,conversation,isCurrent,lookupJob,eligible,newRequestId};
        let plan=await inspectPairedRecovery(options);
        if(await settleAnsweredDurableReceipts({...options,plan,currentRequestId:operation.job.id}))plan=await inspectPairedRecovery(options);
+       if(plan.conflicts.includes(SCHEDULED_RECOVERY_CONFLICT))throw Object.assign(piDiagnosticError(SCHEDULED_RECOVERY_MESSAGE,{}, {hint:'durable-recovery'}),{scheduledRecovery:true});
        if(plan.conflicts.length)return false;
        // This first pilot resumes only an exact original still-current job.
        if(plan.pending.some(x=>x.requestId!==operation.job.id))return false;

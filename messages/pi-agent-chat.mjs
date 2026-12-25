@@ -9,6 +9,7 @@ import {createLocalPiRuntime,isLocalPiProfile,isMacPiProfile,validPiProvider} fr
 import {stationLocalStream} from '../control/station-local-stream.mjs'
 import {publicPiActivity,observePublicPiRuntime} from './pi-public-activity.mjs'
 import {runPiMaintenance} from './pi-automation.mjs'
+import {retrySavedSteeringReply,SCHEDULED_RECOVERY_MESSAGE,findScheduledAdmission} from './pi-scheduled-admission.mjs'
 import {RESTART_WRAP_UP} from '../control/restart-wrapup.mjs'
 import {safePiFailure,classifyPiFailure} from '../control/chat-diagnostics.mjs'
 import {recordPiUsage} from '../control/settings-health.mjs'
@@ -275,6 +276,18 @@ export function piAgentChat({db,identity,send,readImages,activity,work,leaseLoca
      putTurn.run('done',JSON.stringify(entry),parent.device,item.job.id)
    }
  }
+ async function steerAutomation(running,p,job,eligible){
+   const owner=running.owner,conversation=piConversationIdentity(p),lock=lockFor(owner,p.id);
+   await work({op:'accept_handoff',id:job.id,caller:p.id});job=await work({op:'read',id:job.id,caller:p.id});ensure(owner);
+   if(!eligible()||job.pairedRequest===false)throw Error('Current paired request closed.');if(job.phone.photo)throw Error('The local Pi profile is text-only.');
+   const previous=reqRow.get(owner.device,job.id);if(previous?.state==='done'){const old=await owner.keys.open(JSON.parse(previous.box));await finish(p,job,old.answer);return 'duplicate'}
+   const hook=await running.userReady;if(!hook||active.get(lock)!==running||running.controller.signal.aborted){await finish(p,job,'The scheduled run ended before this message could steer it. Please send a new message.');return 'ended'}
+   if(!reserve.run(owner.device,job.id,conversation,job.phone.seq||0).changes)return 'duplicate';
+   try{await work({op:'work_checkpoint',id:job.id,caller:p.id,work:{title:'Steering scheduled work',next:'Incorporate the current paired message into the active agent conversation.'}});
+    const status=await hook(job,promptFor(job,p));if(status==='delivered'){void progress(owner,p,job.phone.message,'Steering the current scheduled run').catch(()=>{});return 'queued'}
+    if(status==='ended'||status==='invalid'){if(releaseUnadmitted.run(owner.device,job.id,conversation).changes!==1)throw Error('Steering receipt changed.');await finish(p,job,'The scheduled run ended before this message could steer it. Please send a new message.');return 'ended'}if(status!=='duplicate')putTurn.run('failed',null,owner.device,job.id);return status;
+   }catch(error){if(valid(owner))putTurn.run('failed',null,owner.device,job.id);throw error}
+ }
  async function run(id,supplied,eligible=()=>true){
    const owner=current()
    let job=supplied||await work({op:'read',id})
@@ -284,7 +297,7 @@ export function piAgentChat({db,identity,send,readImages,activity,work,leaseLoca
    if(!p||worker.model!==p.model||!supplied&&job.phone.agentKey!=='pi/'+p.id)throw Error('That API agent no longer exists.')
    const lock=lockFor(owner,p.id),running=active.get(lock)
    if(running){
-     if(running.automation){if(stopRequest(job.query)){running.controller.abort();await running.done;await finish(p,job,"Stopped.");return}await running.done;return run(id,supplied,eligible)}
+     if(running.automation){if(stopRequest(job.query)){running.controller.abort();await running.done;await finish(p,job,"Stopped.");return}return steerAutomation(running,p,job,eligible)}
      if(stopRequest(job.query)){
        running.stopping=true;running.controller.abort();await running.done
        await finish(p,job,'Stopped.')
@@ -294,7 +307,7 @@ export function piAgentChat({db,identity,send,readImages,activity,work,leaseLoca
    const previous=reqRow.get(owner.device,job.id)
    if(previous?.state==='done'){
      const entry=await owner.keys.open(JSON.parse(previous.box))
-     if(job.stage!=='Work in progress')await finish(p,job,entry.answer)
+     if(job.stage!=='Work in progress'||findScheduledAdmission(db,owner.device,piConversationIdentity(p),job.id)?.kind==='user')await finish(p,job,entry.answer)
      return
    }
    const conversation=piConversationIdentity(p),seq=job.phone.seq||0
@@ -430,8 +443,8 @@ export function piAgentChat({db,identity,send,readImages,activity,work,leaseLoca
            }
            if(!recovered)putTurn.run('failed',null,owner.device,delivery.id)
            if(aborted)for(const item of operation.jobs)await dismiss(p,item.job)
-           else if(latest&&latest.status!=='answered'&&latest.stage!=='Work in progress')
-             await finish(p,delivery,'The Pi agent could not complete the request. Check its workspace or try again.').catch(()=>{})
+           else if(latest&&latest.status!=='answered'&&(error?.scheduledRecovery||latest.stage!=='Work in progress'))
+             await finish(p,delivery,error?.scheduledRecovery?SCHEDULED_RECOVERY_MESSAGE:'The Pi agent could not complete the request. Check its workspace or try again.').catch(()=>{})
          }
        }
      }finally{
@@ -453,7 +466,7 @@ export function piAgentChat({db,identity,send,readImages,activity,work,leaseLoca
    const lock=lockFor(owner,p.id);
    if(active.has(lock))throw Error('Local engine busy.');
    const controller=new AbortController(),operation={controller,owner,automation:true,runId:run.id};
-   let registerWrapUp;operation.wrapReady=new Promise(resolve=>{registerWrapUp=resolve});
+   let registerWrapUp,registerUserSteer;operation.wrapReady=new Promise(resolve=>{registerWrapUp=resolve});operation.userReady=new Promise(resolve=>{registerUserSteer=resolve});
    const currentRun=()=>valid(owner)&&!controller.signal.aborted&&active.get(lock)===operation&&eligible();
    active.set(lock,operation);
    let releaseReady,rejectReady;const ready=new Promise((res,rej)=>{releaseReady=res;rejectReady=rej});
@@ -469,7 +482,12 @@ export function piAgentChat({db,identity,send,readImages,activity,work,leaseLoca
        operation.localRuntime=await loadLocalRuntime(operation.localLease);
        const runtime=observed(operation.localRuntime.runtime||operation.localRuntime,p,operation),pi=operation.localRuntime.pi;
        stage='start-turn';
-       const result=await runMaintenance({profile:p,owner,db,runtime,pi,run,instruction,active:currentRun,signal:controller.signal,observe,registerWrapUp});
+       const conversation=piConversationIdentity(p),exists=db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='pi_durable_commits'").get()&&db.prepare('SELECT 1 FROM pi_durable_commits WHERE device=? AND conversation=? LIMIT 1').get(owner.device,conversation);
+       const native=exists?null:await nativeTranscript(owner,conversation),after=native&&Number.isSafeInteger(native.throughRow)?native.throughRow:null;const history=exists||native&&after===null?[]:await legacyHistory(owner,conversation,after??0);
+       const lookupJob=async id=>work({op:'read',id,caller:p.id}).catch(()=>null);const authorizeUser=async job=>{if(!currentRun())return false;const latest=await lookupJob(job.id);return latest?.pairedRequest===true&&latest.phone?.device===owner.device&&latest.desktop?.worker?.threadId===p.id&&latest.desktop.worker.model===p.model};
+       const onUserResult=async(job,answer)=>{ensure(owner);const actual=await lookupJob(job.id);if(!actual)throw Error('Paired steering receipt unavailable.');const final=actual.status==='answered'&&typeof actual.answer==='string'?actual.answer:answer||(actual.stage==='Work in progress'?actual.phone?.ack?.body:undefined);if(!final?.trim())throw Error('Steering ended without a verified reply.');const box=await owner.keys.seal({kind:'piTurn',body:'API conversation',prompt:job.query,answer:final});putTurn.run('done',JSON.stringify(box),owner.device,job.id);if(actual.status!=='answered'&&answer)await finish(p,job,final)};
+       const onUserFailure=async(job,error)=>{if(!valid(owner))return false;const saved=reqRow.get(owner.device,job.id);const authorized=actual=>valid(owner)&&actual?.pairedRequest===true&&actual.phone?.device===owner.device&&actual.desktop?.worker?.threadId===p.id&&actual.desktop.worker.model===p.model;if(saved?.state==='done')return retrySavedSteeringReply({saved,open:box=>owner.keys.open(JSON.parse(box)),lookup:()=>lookupJob(job.id),authorize:authorized,finish:answer=>finish(p,job,answer),checkpoint:()=>work({op:'work_checkpoint',id:job.id,caller:p.id,work:{title:'Saved reply awaiting delivery',next:'Retry the exact saved response; no new inference is needed.'}})});putTurn.run('failed',null,owner.device,job.id);const actual=await lookupJob(job.id);if(authorized(actual)&&actual.status!=='answered')await finish(p,job,'The scheduled steering could not be confirmed; no separate model run was started.').catch(()=>{});return false};
+       const result=await runMaintenance({profile:p,owner,db,runtime,pi,run,instruction,active:currentRun,signal:controller.signal,observe,registerWrapUp,registerUserSteer,isOwnerCurrent:()=>valid(owner),native,history,lookupJob,authorizeUser,onUserResult,onUserFailure});
        operation.station?.final(result.answer);completed=true;onEnd('completed',result.answer);
      }catch(error){
        if(!started)rejectReady(error);
@@ -481,7 +499,7 @@ export function piAgentChat({db,identity,send,readImages,activity,work,leaseLoca
          onEnd('failed',undefined,failure);
        }
      }
-     finally{registerWrapUp(null);try{await operation.localRuntime?.runtime?.dispose?.()}catch{}try{await endPublic(operation,completed?'completed':controller.signal.aborted?'cancelled':'failed')}catch{}finally{operation.localLease?.close();active.delete(lock)}}
+     finally{registerWrapUp(null);registerUserSteer(null);try{await operation.localRuntime?.runtime?.dispose?.()}catch{}try{await endPublic(operation,completed?'completed':controller.signal.aborted?'cancelled':'failed')}catch{}finally{operation.localLease?.close();active.delete(lock)}}
    })();
    await ready;return {accepted:true};
  }
