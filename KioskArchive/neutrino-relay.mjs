@@ -4,6 +4,7 @@ import {randomBytes,randomUUID,timingSafeEqual} from 'node:crypto';
 import {writeFileSync,readFileSync} from 'node:fs';
 import {join} from 'node:path';
 import {macbrokeModeFiles} from './neutrino-hibernate.mjs';
+import {mingActivityFiles} from './ming-activity.mjs';
 const MODEL='neutrino-2', PORT=18770, MAX_CHUNK=256*1024;
 export const relayRoutes=new Set(['/neutrino_poll','/neutrino_chunk','/neutrino_management']);
 const uuid=s=>typeof s==='string'&&/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(s);
@@ -20,6 +21,7 @@ export function makeNeutrinoRelay({keyFile,port=PORT,clock=Date.now,managementRo
  }
  let lastSeen=0,contextWindow=0,job=null,closed=false;
  const management=managementRoot?macbrokeModeFiles(managementRoot,clock):null;
+ const ming=managementRoot?mingActivityFiles(managementRoot,clock):null;
  const hibernating=()=>{try{return management?.desired()?.enabled===true}catch{return true}};
  const modeReady=()=>{try{const mode=management?.desired();return !mode||!mode.enabled&&management.status(mode).state==='active'}catch{return false}};
  const secret=Buffer.from('Bearer '+token);
@@ -51,8 +53,10 @@ export function makeNeutrinoRelay({keyFile,port=PORT,clock=Date.now,managementRo
    if(closed){json(res,503,{error:'Relay unavailable'});return true}
    const v=await body(req,req.url==='/neutrino_management'?2048:MAX_CHUNK*2);
    if(req.url==='/neutrino_management'){
-    if(!management||!uuid(v.worker)||Object.keys(v).some(k=>!['worker','ack'].includes(k)))throw Error('Invalid management envelope');
-    json(res,200,management.heartbeat(v.ack));return true;
+    if(!management||!uuid(v.worker)||Object.keys(v).some(k=>!['worker','ack','ming'].includes(k)))throw Error('Invalid management envelope');
+    const mode=management.heartbeat(v.ack);
+    if(ming&&Object.hasOwn(v,'ming'))try{ming.record(v.ming)}catch{}
+    json(res,200,mode);return true;
    }
    if(req.url==='/neutrino_poll'){
     if(v.model!==MODEL||!uuid(v.worker)||!Number.isSafeInteger(v.context)||v.context<8192||v.context>131072)throw Error('Invalid Mac status');

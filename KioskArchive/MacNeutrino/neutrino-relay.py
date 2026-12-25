@@ -5,6 +5,7 @@ try:
 except ModuleNotFoundError:
     sys.path.insert(0,str(pathlib.Path(__file__).resolve().parents[2]/'MacHostHibernate'))
     from host_lifecycle import LaunchAgent, ModelLifecycle
+from ming_activity import ming_status
 BASE=pathlib.Path(os.environ['TH_NEUTRINO_HOME']).expanduser().resolve()
 TLS=pathlib.Path(os.environ['TH_NEUTRINO_TLS_DIR']).expanduser().resolve()
 MODEL='neutrino-2'; LOCAL=os.environ.get('TH_NEUTRINO_MODEL_URL','http://127.0.0.1:18769');PC=os.environ['TH_NEUTRINO_PC_URL'].rstrip('/');WORKER=str(uuid.uuid4())
@@ -87,7 +88,9 @@ def main():
                     saved=lifecycle.desired();ack={'enabled':saved['enabled'],'version':saved['version'],'state':'error'} if saved else None
                 except Exception:ack=None
             try:
-                mode=send('/neutrino_management',{'worker':WORKER,'ack':ack}).get('mode')
+                renderer=pathlib.Path(os.environ.get('TH_MING_RENDERER_ROOT',str(BASE.parent.parent/'renderer'))).expanduser()
+                ming={'state':ming_status(renderer)}
+                mode=send('/neutrino_management',{'worker':WORKER,'ack':ack,'ming':ming}).get('mode')
                 if mode:
                     with gate:ack=lifecycle.apply(mode,busy=busy)
             except Exception:pass

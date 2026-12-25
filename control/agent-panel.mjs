@@ -1,15 +1,20 @@
 import {standby,canSpeak,canPaint,pictureKey,pictureModel} from './windows-standby.mjs'
 import {desktopLabel,isLunaLight,workerName,secondAstra,localAgentName} from './models.mjs'
 import {ownerSpeechAgent} from '../messages/local-speech.mjs'
+import {readMacbrokeMingActivity} from '../KioskArchive/ming-activity.mjs'
 // Luna's existing portrait and old reply edges use the original stable key.
 export const profileKey=p=>isLunaLight(p)?'worker/gpt-6-luna/low/low':'worker/'+p.model+'/'+p.slot+'/'+p.thinking
-export function mingEntry(h){
+export function mingEntry(h,observation){
  const task=h.rendering||(h.running?.task?.startsWith('image/')?h.running:null)
- const rendering=!!(h.online&&task)
+ const actual=observation?.state==='rendering'
+ // A current process observation distinguishes generation from a queued or
+ // transferring assignment. Missing/stale/unknown status uses the old fallback.
+ const rendering=actual||(observation?.state!=='idle'&&!!(h.online&&task))
  return {key:'image/'+h.id,name:'Ming',render:h.renderer,role:'Image',host:h.computer,disabled:!h.online,
-   status:!h.online?'Offline':rendering?'Rendering':h.running?'Mac busy':'Connected',color:'#acb1ff',busy:rendering}
+   status:actual?'Rendering':!h.online?'Offline':rendering?'Rendering':h.running?'Mac busy':'Connected',color:'#acb1ff',busy:rendering,
+   ...(actual?{imageActivity:'rendering'}:{})}
 }
-export async function agentRoster({db,device,models,pool,inventory,backup=standby,dreams,aliases,piAgents,nativeStatus}){
+export async function agentRoster({db,device,models,pool,inventory,backup=standby,dreams,aliases,piAgents,nativeStatus,mingActivity=readMacbrokeMingActivity}){
  const active=db.prepare("SELECT id,modified,json_extract(data,'$.phone.message') AS message,json_extract(data,'$.work.title') AS title,json_extract(data,'$.stage') AS stage,json_extract(data,'$.desktop.worker.threadId') AS worker, json_extract(data,'$.desktop.threadId') AS controller, json_extract(data,'$.work.state') AS hold FROM jobs WHERE json_extract(data,'$.phone.device')=? AND json_extract(data,'$.status')='needs_controller' ORDER BY json_extract(data,'$.updated') DESC").all(device)
  const primary=pool.primary()
  const latest=db.prepare("SELECT json_extract(data,'$.desktop.actor') AS actor FROM jobs WHERE json_extract(data,'$.phone.device')=? AND json_extract(data,'$.desktop.threadId')=? AND json_extract(data,'$.desktop.role')='orchestrator' ORDER BY modified DESC LIMIT 1").get(device,primary)
@@ -53,7 +58,7 @@ export async function agentRoster({db,device,models,pool,inventory,backup=standb
    const local=(h.chat?.targets||[]).filter(t=>['ollama','llama.cpp','mlx'].includes(t.provider)).map(({provider,model,label})=>({provider,model,...(label?{label}:{})}))
    rows.push({key:'mac/'+h.id,link,local,localOnly:h.mode!=='codex',model:h.model,disabled:!available||!link||h.mode!=='codex'&&!local.length,name:h.mode==='codex'?desktopLabel(h.model):h.model||'Worker',host,role:'Worker',
      status:available?task:'Offline',busy:busy&&available,offline:!available,detail:[h.model,h.version?'v'+h.version.split('.').at(-1):null].filter(Boolean).join(' · '),color:h.renderer?'#9fc5ff':'#ffb6d6'})
-   if(h.renderer)rows.push(mingEntry(h))
+   if(h.renderer)rows.push(mingEntry(h,h.renderer==='ming-image-0.2-design'&&String(h.computer).toLowerCase()==='macbroke'?mingActivity():undefined))
    const ready=canSpeak(h)||canPaint(h)?await backup.ready().catch(()=>null):null
    if(canPaint(h)&&ready?.image)rows.push({key:pictureKey,name:'DreamShaper 8',role:'Image',host:'PC',link:h.id,model:pictureModel,
      detail:'macbroke is offline. Describe a square picture or start with 16:9 or 9:16. Up to 1,400 characters.',status:'Windows backup',color:'#9273c5'})
