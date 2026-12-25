@@ -152,21 +152,27 @@ async function exchange(context,{device,command,actor,noteAuthor}={},connection)
    if(command.op==='table-list'){
      const offset=command.offset??0,limit=command.limit??40
      if(!Number.isSafeInteger(offset)||offset<0||!Number.isSafeInteger(limit)||limit<1||limit>100)throw Error('Use a valid directory page.')
-     const tables=catalog.tables.slice(offset,offset+limit).map(t=>{const items=catalog.items.filter(n=>n.table===t.id&&!n.archived);return {...t,count:items.length,bounds:occupiedBounds(items)}})
-     return {tables,total:catalog.tables.length,...(offset+tables.length<catalog.tables.length?{next:offset+tables.length}:{})}
+     const directory=catalog.tables.filter(t=>command.includeArchived===true||!t.archived)
+     const tables=directory.slice(offset,offset+limit).map(t=>{const items=catalog.items.filter(n=>n.table===t.id&&!n.archived);return {...t,count:items.length,bounds:occupiedBounds(items)}})
+     return {tables,total:directory.length,...(offset+tables.length<directory.length?{next:offset+tables.length}:{})}
    }
    if(command.id){const item=catalog.items.find(n=>n.id===command.id&&!n.archived);return {table:item?.table??command.table??'table',item:item||null}}
    if(command.op==='table-survey'){const view=tableView(catalog,command.table??'table');return {metadata:view.metadata,...surveyTable(view.items)}}
    if(command.table==='all'){if(!command.search?.trim())throw Error('Cross-table search requires text.');return queryTable({id:'all',items:catalog.items},command)}
    return queryTable(tableView(catalog,command.table??'table'),command)
  }
- if(command?.op==='table-metadata-save'){
+ if(['table-metadata-save','table-archive'].includes(command?.op)){
    if(device!==undefined)throw Error('The paired viewer is read-only.')
-   const {base,key,metadata}=command
+   const {base,key}=command
+   const archiving=command.op==='table-archive'
+   if(archiving&&(!idPattern.test(command.id)||typeof command.archived!=='boolean'||!Number.isSafeInteger(base)||base<1))throw Error('Archive or restore an existing non-Main Table by exact ID and revision.')
+   const metadata=archiving?{id:command.id,archived:command.archived}:command.metadata
    if(!Number.isSafeInteger(base)||base<0||!metadata||!idPattern.test(key))throw Error('Use a Table ID, revision and retry key.')
    const {tables}=await readTableCatalog(secret,post)
    const previous=tables.find(t=>t.id===metadata.id)
+   if(archiving&&!previous)throw Error('Table not found.')
    if((previous?.revision??0)!==base)throw Error('Refresh the Table metadata.')
+   if(!archiving&&Object.hasOwn(metadata,'archived'))throw Error('Use table-archive to change archive state.')
    const candidate=tableMetadata({...previous,...metadata,revision:base+1})
    const receipt=await saveTableMetadata(secret,post,{base,key,metadata:candidate})
    if(receipt?.ok!==true||receipt.revision!==candidate.revision)throw Error('Table metadata write receipt was not confirmed; reread before retrying.')

@@ -79,7 +79,7 @@ export function createWorkspace({api,channel,store,load,notice,chat,canOpen,kick
    try{
      const next=await loadCatalog()
      if(page!=='tables'||activeTable)return
-     const tables=next.tables.filter(t=>t.id!=='table')
+     const tables=next.tables.filter(t=>t.id!=='table'&&!t.archived)
      const signature=JSON.stringify(tables)
      if(content.className==='tableDirectory'&&content.dataset.tables===signature)return
      if(touching){deferred=true;return}

@@ -34,12 +34,12 @@ async function readRecords(secret,post,metadata=false){
 }
 export async function readTableCatalog(secret,post){
  const [items,records]=await Promise.all([readRecords(secret,post),readRecords(secret,post,true)])
- return {items,tables:tableDirectory(records)}
+ return {items,tables:tableDirectory(records,{includeArchived:true})}
 }
 export function tableView(catalog,id=MAIN_TABLE){
  const metadata=catalog.tables.find(t=>t.id===id)
  if(!metadata)throw Error('Table not found.')
- return tableSnapshot({id,metadata,tables:catalog.tables,items:catalog.items.filter(n=>n.table===id)})
+ return tableSnapshot({id,metadata,tables:tableDirectory(catalog.tables),items:catalog.items.filter(n=>n.table===id)})
 }
 export async function readTable(secret,post,id=MAIN_TABLE){return tableView(await readTableCatalog(secret,post),id)}
 export async function saveTableMetadata(secret,post,{metadata,base,key:op}){

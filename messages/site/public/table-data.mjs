@@ -14,11 +14,13 @@ export const mainTable={id:MAIN_TABLE,name:'Main',description:'The curated, pres
 export function tableMetadata(v){
  if(!v||!Number.isSafeInteger(v.revision)||v.revision<1||!Number.isInteger(v.importance))throw Error('Invalid table metadata.')
  const id=tableIdentifier(v.id)
- return {id,revision:v.revision,name:text(v.name,150),description:text(v.description,16000),importance:id===MAIN_TABLE?100:num(v.importance,0,100),hue:num(v.hue,0,360)}
+ if(v.archived!==undefined&&typeof v.archived!=='boolean')throw Error('Invalid table archive state.')
+ if(id===MAIN_TABLE&&v.archived===true)throw Error('Main cannot be archived.')
+ return {id,revision:v.revision,name:text(v.name,150),description:text(v.description,16000),importance:id===MAIN_TABLE?100:num(v.importance,0,100),hue:num(v.hue,0,360),...(v.archived===true?{archived:true}:{})}
 }
-export function tableDirectory(records){
+export function tableDirectory(records,{includeArchived=false}={}){
  const main=records.find(t=>t.id===MAIN_TABLE)||mainTable
- return [main,...records.filter(t=>t.id!==MAIN_TABLE).sort((a,b)=>b.importance-a.importance||a.name.localeCompare(b.name)||a.id.localeCompare(b.id))]
+ return [main,...records.filter(t=>t.id!==MAIN_TABLE&&(includeArchived||!t.archived)).sort((a,b)=>b.importance-a.importance||a.name.localeCompare(b.name)||a.id.localeCompare(b.id))]
 }
 export const tableBackground=hue=>`hsl(${Number.isFinite(hue)?hue:42} 37% 94%)`
 export const tableGrid=hue=>`hsl(${Number.isFinite(hue)?hue:42} 15% 71%)`
