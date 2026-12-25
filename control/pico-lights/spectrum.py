@@ -2,6 +2,7 @@
 """Synchronized six-light volume meter. No audio stored or played."""
 import array,math,os,select,subprocess,sys,time,signal,fcntl,threading,re
 from lights import request
+from adaptive import AdaptiveVolumeMeter
 N=1024; RATE=48000; CHANNELS=2; FRAME_BYTES=N*CHANNELS*2
 # Fixed amplitude scale: 75% of a nominal half-scale RMS reaches full PWM.
 # This is a single direct RMS meter, not a beat detector or normalizer.
@@ -210,7 +211,7 @@ def run(seconds,centroid=False):
     initial=initial_state.get("manual",initial_state["brightness"])
     meter=subprocess.Popen(["parec","--device="+source,"--rate=48000","--channels=2","--format=s16le","--raw","--latency-msec=25"],stdout=subprocess.PIPE,stderr=subprocess.DEVNULL)
     cached=CachedVolume(sink);cached.worker.start()
-    volume=VolumeMeter();field=CentroidField() if centroid else None
+    volume=AdaptiveVolumeMeter() if centroid else VolumeMeter();field=CentroidField() if centroid else None
     spectrum=StereoSpectrum() if centroid else None
     frame=bytearray();sent=0;high=[0]*6
     deadline=time.monotonic()+seconds if seconds is not None else None
