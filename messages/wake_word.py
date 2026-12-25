@@ -114,7 +114,7 @@ class MicStatus:
             pass
 
 class WakeGate:
-    def __init__(self, emit, *, threshold=.6, start_ms=4000, silence_ms=1200,
+    def __init__(self, emit, *, threshold=.6, start_ms=4000, silence_ms=2400,
                  max_ms=25000, cooldown_ms=2500):
         self.emit = emit
         self.threshold = threshold
