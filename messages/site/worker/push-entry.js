@@ -1,6 +1,6 @@
 import { channel } from '../public/keys.mjs'
 const TH_OPEN=d=>channel(d,d.desk,'phone',d.code)
-const cache='th-shell-200'
+const cache='th-shell-201'
 const assets=['/','/app.mjs','/recall.mjs','/app.css','/store.mjs','/photo.mjs','/speech.mjs','/keys.mjs','/icons.svg','/icon-40.png','/icon-192.png','/icon-180.png','/app.webmanifest','/noto-sans-mono.ttf']
 self.addEventListener('install',e=>e.waitUntil(caches.open(cache).then(c=>c.addAll(assets)).catch(()=>{}).then(()=>self.skipWaiting())))
 assets.push('/ingress-safety.mjs','/settings-health.mjs','/hibernate.mjs','/settings-health.css','/public-tool-panel.mjs','/fast-final.mjs','/automations.mjs','/deployment-profile.mjs','/deployment-profile.local.js','/share-recording.mjs')

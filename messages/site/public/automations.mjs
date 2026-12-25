@@ -1,6 +1,30 @@
 const el=(tag,text)=>{const n=document.createElement(tag);if(text)n.textContent=text;return n}
 const when=t=>t==null?'—':new Date(t).toLocaleString()
 const brief='Review the recent conversation for anything genuinely funny, topical, or relevant worth contributing. Inspect Main and other existing Tables and their descriptions. Add worthwhile material, rearrange things, or archive clearly stale material if useful. Preserve unique user material. Do nothing if nothing worthwhile comes up.'
+const canonical=v=>Array.isArray(v)?v.map(canonical):v&&typeof v==='object'?Object.fromEntries(Object.keys(v).sort().map(k=>[k,canonical(v[k])])):v;
+export function matchesAutomationSave(row,data){
+ if(!row||data.id&&row.id!==data.id||row.agent!==data.agent||row.enabled!==data.enabled||row.busy_policy!==data.busyPolicy||row.queue_expiry_ms!==data.queueExpiryMs||row.cancelled_at)return false;
+ if(JSON.stringify(canonical(row.schedule))!==JSON.stringify(canonical(data.schedule)))return false;
+ try{const actual=typeof row.envelope==='string'?JSON.parse(row.envelope):row.envelope;return ['id','device','from','iv','box'].every(k=>typeof data.envelope?.[k]==='string'&&data.envelope[k]===actual?.[k])}catch{return false}
+}
+export async function saveAutomationDefinition(api,data){
+ let failure;
+ try{const result=await api('automation-save',data);if(matchesAutomationSave(result?.automation,data))return result;failure=Error('Automation save acknowledgement was incomplete.')}
+ catch(error){failure=error}
+ // A commit can succeed before its acknowledgement arrives. Never submit a
+ // second save or blindly overwrite a version; verify the exact sealed body.
+ try{const {automations}=await api('automation-list',{});const found=automations.filter(row=>matchesAutomationSave(row,data));if(found.length===1)return {automation:found[0],recovered:true}}catch{}
+ throw failure
+}
+export function automationOptions(all,{editing,prior,manualTarget}={}){
+ const eligible=all.filter(r=>r.localModel&&['th-local-llama','th-mac-neutrino'].includes(r.provider)&&!r.disabled&&!r.offline);
+ const entries=[...eligible.map(r=>[r.key,r.name+' - '+(r.detail||r.model)]),['local/qwen4','Qwen4 35B-A3B']];
+ const intended=(editing||manualTarget)?prior||editing?.agent:null;
+ for(const key of [editing?.agent,intended])if(key&&!entries.some(([v])=>v===key)){
+  const row=all.find(r=>r.key===key);entries.push([key,row?.name||key]);
+ }
+ return {entries,selected:intended||(!eligible.length&&prior==='local/qwen4'?prior:null)}
+}
 export function automationPanel({anchor,api,seal,openEnvelope,agentRows=()=>[]}){
  const panel=el('details'),list=el('div'),form=el('form'),status=el('p'),create=el('button','New automation')
  panel.id='automationSettings';create.type='button';create.className='automationNew';form.hidden=true;status.setAttribute('role','status');panel.append(el('summary','Automations'),list,create,form,status);anchor.after(panel)
@@ -18,7 +42,7 @@ export function automationPanel({anchor,api,seal,openEnvelope,agentRows=()=>[]})
  const policy=field(form,'If agent busy','select','',[['discard','Discard this run'],['queue','Queue this run']]),expiry=field(form,'Queue expiry (minutes)','input','number'),enabled=field(form,'Enabled','select','',[['yes','Enabled'],['no','Disabled']]);expiry.step='any'
  const save=el('button','Save automation'),reset=el('button','Close'),buttons=el('div');buttons.className='buttons';reset.type='button';save.type='submit';buttons.append(save,reset);form.append(buttons)
  function layout(){for(const[k,g]of Object.entries(groups))g.hidden=k!==kind.value;expiry.parentElement.hidden=policy.value!=='queue'}
- function roster(){const prior=target.value,rows=agentRows().filter(r=>r.localModel&&['th-local-llama','th-mac-neutrino'].includes(r.provider)&&!r.disabled&&!r.offline);target.replaceChildren(...[...rows.map(r=>[r.key,r.name+' - '+(r.detail||r.model)]),['local/qwen4','Qwen4 35B-A3B']].map(([v,t])=>{const o=el('option',t);o.value=v;return o}));if((editing||manualTarget)&&[...target.options].some(o=>o.value===prior))target.value=prior;else if(rows.length===0&&prior==='local/qwen4')target.value=prior;}
+ function roster(){const {entries,selected}=automationOptions(agentRows(),{editing,prior:target.value,manualTarget});target.replaceChildren(...entries.map(([v,t])=>{const o=el('option',t);o.value=v;return o}));if(selected)target.value=selected;}
  target.addEventListener("change",()=>{manualTarget=true});
  function defaults(){editing=null;manualTarget=false;roster();text.value=brief;kind.value='interval';mins.value='5';count.value='';policy.value='discard';expiry.value='15';enabled.value='yes';days.value='1';time.value='09:00';zone.value=Intl.DateTimeFormat().resolvedOptions().timeZone;save.textContent='Save automation';layout()}
  defaults();create.onclick=()=>{defaults();form.hidden=false;text.focus()};reset.onclick=()=>{defaults();form.hidden=true};kind.onchange=policy.onchange=layout
@@ -37,14 +61,14 @@ export function automationPanel({anchor,api,seal,openEnvelope,agentRows=()=>[]})
     let data;try{data=JSON.parse((await openEnvelope(JSON.parse(a.envelope))).body);const instruction=el('span',data.instruction);instruction.className='automationInstruction';row.append(instruction)}catch{row.append(el('small','Instruction unavailable'))}
     const bar=el('div');bar.className='buttons'
     const edit=el('button','Edit');edit.type='button';edit.disabled=!data||!!a.cancelled_at;edit.onclick=()=>{
-      editing=a;target.value=a.agent;text.value=data.instruction;kind.value=a.schedule.kind;policy.value=a.busy_policy;expiry.value=a.queue_expiry_ms/60000;enabled.value=a.enabled?'yes':'no';const s=a.schedule
+      editing=a;roster();target.value=a.agent;text.value=data.instruction;kind.value=a.schedule.kind;policy.value=a.busy_policy;expiry.value=a.queue_expiry_ms/60000;enabled.value=a.enabled?'yes':'no';const s=a.schedule
       if(s.kind==='interval'){mins.value=s.everyMs/60000;count.value=s.count??''}
       if(s.kind==='once'){date.value=new Date(s.at-new Date(s.at).getTimezoneOffset()*60000).toISOString().slice(0,16)}
       if(s.kind==='weekly'){days.value=s.days.join(',');time.value=String(s.hour).padStart(2,'0')+':'+String(s.minute).padStart(2,'0');zone.value=s.zone}
       if(s.kind==='event'){topic.value=s.topic;path.value=s.condition?.path.join('.')||'';op.value=s.condition?.op||'eq';value.value=JSON.stringify(s.condition?.value??null)}
       save.textContent='Save changes';form.hidden=false;layout();text.focus()
     }
-    const toggle=el('button',a.enabled?'Pause':'Resume');toggle.type='button';toggle.disabled=!data||!!a.cancelled_at;toggle.onclick=async()=>{toggle.disabled=true;status.textContent='';try{await api('automation-save',{id:a.id,version:a.version,agent:a.agent,schedule:a.schedule,busyPolicy:a.busy_policy,queueExpiryMs:a.queue_expiry_ms,enabled:!a.enabled,envelope:await seal({kind:'automation-definition',body:JSON.stringify({agent:a.agent,instruction:data.instruction,schedule:a.schedule,busyPolicy:a.busy_policy,queueExpiryMs:a.queue_expiry_ms})})});status.textContent=a.enabled?'Paused.':'Resumed.';await refresh()}catch(e){status.textContent=e.message;toggle.disabled=false}}
+    const toggle=el('button',a.enabled?'Pause':'Resume');toggle.type='button';toggle.disabled=!data||!!a.cancelled_at;toggle.onclick=async()=>{toggle.disabled=true;status.textContent='';try{await saveAutomationDefinition(api,{id:a.id,version:a.version,agent:a.agent,schedule:a.schedule,busyPolicy:a.busy_policy,queueExpiryMs:a.queue_expiry_ms,enabled:!a.enabled,envelope:await seal({kind:'automation-definition',body:JSON.stringify({agent:a.agent,instruction:data.instruction,schedule:a.schedule,busyPolicy:a.busy_policy,queueExpiryMs:a.queue_expiry_ms})})});status.textContent=a.enabled?'Paused.':'Resumed.';await refresh()}catch(e){status.textContent=e.message;toggle.disabled=false}}
     const cancel=el('button','Cancel');cancel.type='button';cancel.disabled=!!a.cancelled_at;cancel.onclick=async()=>{if(!confirm('Cancel this automation? History will be retained.'))return;try{await api('automation-cancel',{id:a.id,version:a.version});await refresh()}catch(e){status.textContent=e.message}}
     const history=el('button','History'),runList=el('div');runList.className='automationRuns';runList.hidden=true;history.type='button';history.onclick=()=>{runList.hidden=!runList.hidden;history.textContent=runList.hidden?'History':'Hide history'};bar.append(toggle,edit,history,cancel);row.append(bar,runList);list.append(row);void api('automation-history',{id:a.id}).then(({runs})=>{if(!row.isConnected)return;const running=runs.some(x=>['dispatching','accepted'].includes(x.state));if(running)badge.textContent=(a.enabled?'':'Paused · ')+'Running';if(!runs.length)runList.append(el('small','No runs yet.'));else for(const x of runs)runList.append(el('small',when(x.due)+' · '+x.state))},()=>{runList.append(el('small','History unavailable.'))})
    }
@@ -52,9 +76,9 @@ export function automationPanel({anchor,api,seal,openEnvelope,agentRows=()=>[]})
  }
  form.addEventListener('submit',async e=>{e.preventDefault();save.disabled=true;status.textContent='';try{
   const s=schedule(),queueExpiryMs=Math.round(Number(expiry.value)*60000)
-  if(!text.value.trim()||!Number.isSafeInteger(queueExpiryMs)||queueExpiryMs<1)throw Error('Enter instruction and valid queue expiry.')
+  if(!target.value||!text.value.trim()||!Number.isSafeInteger(queueExpiryMs)||queueExpiryMs<1)throw Error('Enter instruction and valid queue expiry.')
   const config={agent:target.value,instruction:text.value.trim(),schedule:s,busyPolicy:policy.value,queueExpiryMs},envelope=await seal({kind:'automation-definition',body:JSON.stringify(config)})
-  await api('automation-save',{...(editing?{id:editing.id,version:editing.version}:{}),agent:config.agent,schedule:s,busyPolicy:config.busyPolicy,queueExpiryMs,enabled:enabled.value==='yes',envelope})
+  await saveAutomationDefinition(api,{...(editing?{id:editing.id,version:editing.version}:{}),agent:config.agent,schedule:s,busyPolicy:config.busyPolicy,queueExpiryMs,enabled:enabled.value==='yes',envelope})
   status.textContent='Saved.';defaults();form.hidden=true;await refresh()
  }catch(e){status.textContent=e.message}finally{save.disabled=false}})
  panel.addEventListener('toggle',()=>{if(panel.open)void refresh()})

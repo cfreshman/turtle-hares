@@ -29,7 +29,7 @@ export function realtimeClient({url,ticket,onWake=()=>{},onConnection=()=>{},onM
        if(m.type!=='response')return
        const p=pending.get(m.id);if(!p)return
        pending.delete(m.id);clearTimeout(p.timer);p.signal?.removeEventListener('abort',p.abort)
-       if(m.status<200||m.status>=300)p.reject(Object.assign(Error(m.body?.error||'Request failed'),{status:m.status}))
+       if(m.status<200||m.status>=300)p.reject(Object.assign(Error(p.route.startsWith('automation-')&&typeof m.body?.reason==='string'?m.body.reason:m.body?.error||'Request failed'),{status:m.status}))
        else p.resolve(m.body)
      })
      s.addEventListener('close',()=>{
@@ -52,7 +52,7 @@ export function realtimeClient({url,ticket,onWake=()=>{},onConnection=()=>{},onM
      const finish=error=>{const p=pending.get(id);if(!p)return;pending.delete(id);clearTimeout(p.timer);signal?.removeEventListener('abort',abort);reject(error)}
      const abort=()=>finish(signal.reason||Error('Cancelled'))
      const timer=setTimeout(()=>finish(Error('Real-time acknowledgement timed out')),timeout)
-     pending.set(id,{resolve,reject,timer,signal,abort})
+     pending.set(id,{resolve,reject,timer,signal,abort,route})
      signal?.addEventListener('abort',abort,{once:true})
      try{socket.send(JSON.stringify({type:'request',id,route,data}))}catch(error){finish(error)}
    })
