@@ -1,0 +1,18 @@
+:root{color-scheme:dark;background:#000;color:white;font:14px system-ui,sans-serif}
+*{box-sizing:border-box}html,body{margin:0;width:100%;height:100%;overflow:hidden;background:#000}
+#stage{position:absolute;inset:0;display:grid;place-items:center;background:#000}
+#art{width:100%;height:100%;object-fit:contain;display:block}
+#art:not([src]){visibility:hidden}
+#status{position:absolute;left:0;right:0;text-align:center;color:#ddd;font-size:clamp(14px,2vw,26px);pointer-events:none}
+#status:empty{display:none}
+#controls{position:fixed;left:50%;bottom:16px;transform:translateX(-50%);display:flex;align-items:center;gap:8px;flex-wrap:wrap;justify-content:center;width:max-content;max-width:calc(100% - 30px);background:#151515e8;border:1px solid #414141;border-radius:5px;padding:12px;opacity:0;pointer-events:none;transition:opacity .15s}
+#controls.visible,#controls:focus-within{opacity:1;pointer-events:auto}
+#controls label{color:#aaa;margin-left:4px}
+#controls select,#controls input,#controls button{font:inherit;background:#232323;color:white;border:1px solid #4e4e4e;border-radius:3px;padding:7px 9px}
+#controls select{max-width:280px}#seed{width:120px}
+#controls button{cursor:pointer}#controls button:disabled{opacity:.45;cursor:default}
+#controls button[aria-pressed=true]{border-color:#fafafa}
+#archive-state{color:#aab6ac;margin:0 5px;font-size:12px}
+:focus-visible{outline:2px solid #fff;outline-offset:2px}
+body:not(.interacting){cursor:none}
+@media(prefers-reduced-motion:reduce){#controls{transition:none}}

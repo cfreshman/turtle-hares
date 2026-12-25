@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Kiosk 2</title>
+<link rel="stylesheet" href="/style.css">
+<script type="module" src="/viewer.js"></script>
+</head>
+<body>
+<main id="stage">
+<img id="art" alt="" draggable="false">
+<div id="status" role="status" aria-live="polite">Loading artwork…</div>
+</main>
+<nav id="controls" aria-label="Kiosk controls">
+<label for="piece">Artwork</label><select id="piece"></select>
+<label for="seed">Seed</label><input id="seed" type="number" min="0" max="4294967295" step="1">
+<button id="apply">Draw seed</button>
+<button id="random">New seed</button>
+<button id="rotate" aria-pressed="false">Rotate</button>
+<button id="download">Save PNG</button>
+<button id="fullscreen">Fullscreen</button>
+<span id="archive-state" aria-live="polite"></span>
+</nav>
+</body>
+</html>
