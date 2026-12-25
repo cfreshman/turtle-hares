@@ -26,6 +26,7 @@ import {createContinuity,formatStatus,statusIntent} from './control/continuity.m
 import {selectLocal} from './control/models.mjs';
 import {agentMessages} from './control/agent-messages.mjs'
 import {agentRoster,profileKey} from './control/agent-panel.mjs'
+import {ensureJobQueryIndexes} from './control/job-query-indexes.mjs'
 import {addressLabel,searchAgentRoster} from './control/agent-directory.mjs'
 import {DatabaseSync} from 'node:sqlite';
 import {randomUUID,createHash} from 'node:crypto';
@@ -74,6 +75,7 @@ export function createBridge({execute,models,root,notify=alertPhone,mobile,makeD
   const standingTalk=process.env.TH_STANDING_TALK==='1';
   const db=new DatabaseSync(join(root,'coordination.sqlite'));
   db.exec('PRAGMA journal_mode=WAL; CREATE TABLE IF NOT EXISTS jobs(id TEXT PRIMARY KEY,modified INTEGER, data TEXT NOT NULL); CREATE TABLE IF NOT EXISTS updates(seq INTEGER PRIMARY KEY AUTOINCREMENT,id TEXT,kind TEXT,at INTEGER);');
+  ensureJobQueryIndexes(db)
   const apiLedger=publicApiLedger(db)
   const stationMessage=stationMessageStore(root)
   const stationReport=stationReportStore(root)
