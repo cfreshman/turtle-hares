@@ -46,15 +46,16 @@ export function publicActivityInspector({keys,api,panel}){
   }catch{if(pending?.id===id){clearTimeout(pending.timer);pending=null}if(visible(v)){v.status.textContent='Connection unavailable';later(v,1500)}}
  }
  function create(row){
-  stop();const button=el('button','agentPublicBrain icon'),section=el('section','agentPublicSection'),head=el('div','agentPublicHeader'),title=el('b','','Public activity'),status=el('small','agentPublicStatus','Connecting…'),controls=el('div','agentPublicControls'),previous=el('button','','Previous run'),latest=el('button','','Latest'),log=el('div','agentPublicLog');
-  button.type='button';button.setAttribute('aria-label','View '+row.name+' public activity');button.title='Public activity';button.setAttribute('aria-expanded','false');button.innerHTML='<svg aria-hidden="true"><use href="/icons.svg#brain"/></svg>';
+  stop();const button=el('button','agentPublicRow'),section=el('section','agentPublicSection agentPublicPage'),head=el('div','agentPublicHeader'),title=el('b','','Public activity'),status=el('small','agentPublicStatus','Connecting…'),controls=el('div','agentPublicControls'),previous=el('button','','Previous run'),latest=el('button','','Latest'),log=el('div','agentPublicLog');
+  button.type='button';button.setAttribute('aria-label','View '+row.name+' public activity');button.title='Activity';button.innerHTML='<svg aria-hidden="true"><use href="/icons.svg#brain"/></svg><span>Activity</span><svg class="agentPublicChevron" aria-hidden="true"><use href="/icons.svg#caret-right"/></svg>';
   section.hidden=true;log.setAttribute('role','log');log.setAttribute('aria-label','Public run activity');log.tabIndex=0;status.setAttribute('role','status');previous.type=latest.type='button';previous.disabled=true;latest.disabled=true;controls.append(previous,latest);head.append(title,controls);section.append(head,status,log);
   const v={key:row.key,section,button,status,log,previous,latest,run:null,after:0,followLatest:true,lastKind:'',lastNode:null};view=v;
   function reset(){v.after=0;v.lastKind='';v.lastNode=null;log.replaceChildren();status.textContent='Loading public activity…';previous.disabled=true}
-  button.onclick=()=>{section.hidden=!section.hidden;button.setAttribute('aria-expanded',String(!section.hidden));button.classList.toggle('selected',!section.hidden);if(!section.hidden){v.followLatest=true;v.run=null;reset();void request(v)}else{clearTimeout(timer);clearTimeout(pending?.timer);pending=null}};
+  function open(){stop();view=v;section.hidden=false;v.followLatest=true;v.run=null;reset();latest.disabled=true;void request(v)}
+  function close(){stop();section.hidden=true;}
   previous.onclick=()=>{if(!v.run||pending)return;v.followLatest=false;reset();latest.disabled=false;void request(v,true)};
   latest.onclick=()=>{if(pending)return;v.followLatest=true;v.run=null;reset();latest.disabled=true;void request(v)};
-  return {button,section};
+  return {button,section,open,close};
  }
  function receive(entry,packet){
   const p=pending,v=view;if(!p||!v||p.v!==v||p.owner!==keys()||packet?.from!=='pc'||entry.reply!==p.id||entry.agentKey!==v.key)return;clearTimeout(p.timer);pending=null;if(!visible(v))return;
@@ -259,9 +260,18 @@ export function agentsPanel({keys,api,send,openImage,openVoice,work=()=>[],track
    }
    queueMicrotask(()=>{if(active())void load()});return section
  }
- let focused,listPosition=0,returnEntry
- const back=$('agentBack')
+ let focused,listPosition=0,returnEntry,activityPage=null
+ const back=$('agentBack'),agentsTitle=$('agentsTitle')
+ function closeActivityPage(restore=true){
+   const page=activityPage;if(!page)return false;activityPage=null;page.stream.close();page.stream.section.remove();panel.classList.remove('agentActivityMode');list.classList.remove('agentActivityList');agentsTitle.textContent='Agents';back.setAttribute('aria-label','Back to all agents');
+   if(restore&&page.detail.isConnected){page.detail.hidden=false;list.scrollTop=page.position;page.stream.button.focus({preventScroll:true})}
+   return true
+ }
+ function openActivityPage(stream,detail,hero){
+   closeActivityPage(false);activityPage={stream,detail,position:list.scrollTop};detail.hidden=true;panel.classList.add('agentActivityMode');list.classList.add('agentActivityList');agentsTitle.textContent=hero.name+' activity';back.hidden=false;back.setAttribute('aria-label','Back to '+hero.name+' details');list.append(stream.section);list.scrollTop=0;stream.open();
+ }
  back.onclick=()=>{
+   if(closeActivityPage())return;
    directTools.reset();focus='';draw();list.scrollTop=listPosition
    const row=[...list.querySelectorAll('.agentEntry')].find(b=>b.dataset.agentKey===returnEntry)
    row?.focus({preventScroll:true})
@@ -297,7 +307,7 @@ export function agentsPanel({keys,api,send,openImage,openVoice,work=()=>[],track
      focused.stop?.update()
      return
    }
-   publicActivity.stop();focused=null;list.replaceChildren()
+   closeActivityPage(false);publicActivity.stop();focused=null;list.replaceChildren()
    back.hidden=!hero
    if(hero){
      const detail=el('section','agentFocus')
@@ -307,8 +317,8 @@ export function agentsPanel({keys,api,send,openImage,openVoice,work=()=>[],track
      if(hero.detail)bio.append(el('small','',hero.detail))
      if(hero.monikers?.length)bio.append(el('small','','Also answers to '+hero.monikers.join(' or ')))
      header.append(portrait(hero,photos.get(hero.key)),bio)
-     const stream=hero.publicActivity===true?publicActivity.create(hero):null;if(stream){header.classList.add('hasPublicActivity');header.append(stream.button)}
-     detail.append(header);if(stream)detail.append(stream.section);detail.append(trackSection(hero))
+     const stream=hero.publicActivity===true?publicActivity.create(hero):null;
+     detail.append(header,trackSection(hero))
      // Runtime request list is replaced by the persistent Tracks view.
      focused=hero.readOnly?{key:hero.key,token:token(hero),update:()=>{}}:compose(detail,hero)
      focused.stop=stopControl(hero);detail.append(focused.stop.wrap)
@@ -319,6 +329,7 @@ export function agentsPanel({keys,api,send,openImage,openVoice,work=()=>[],track
      if(hero.chosen)detail.append(paint)
      if(hero.phase)detail.append(el('small','',hero.phase))
      if(hero.hash)detail.append(el('small','','Portrait by Ming on macbroke'))
+     if(stream){stream.button.onclick=()=>openActivityPage(stream,detail,hero);detail.append(stream.button)}
      list.append(detail)
    }else{
      const groups=agentSections(members);if(!groups.some(([name])=>name==='Tools'))groups.push(['Tools',[]])
@@ -453,7 +464,7 @@ export function agentsPanel({keys,api,send,openImage,openVoice,work=()=>[],track
    }
    return b
  }
- panel.addEventListener('close',()=>{pendingFocus=null;publicActivity.stop()})
+ panel.addEventListener('close',()=>{pendingFocus=null;closeActivityPage();publicActivity.stop()})
  $('openAgents').onclick=()=>{
    if(!keys())return
    directTools.reset();pendingFocus=null;focus='';back.hidden=true;panel.showModal();draw();list.scrollTop=0
@@ -464,6 +475,6 @@ export function agentsPanel({keys,api,send,openImage,openVoice,work=()=>[],track
  document.addEventListener('visibilitychange',()=>{if(document.hidden)halt();else{resume();publicActivity.resume()}})
  window.addEventListener('online',resume)
  window.addEventListener('pageshow',e=>{if(e.persisted)resume()})
- return {receive,preload,face,sender,members:()=>members,refresh,reset(){publicActivity.stop();directTools.reset({cancel:true});for(const p of stopPending.values())clearTimeout(p.timer);stopPending.clear();stopFeedback.clear();stopAccepted.clear();halt();fetching=null;last=0;faces='';if(panel.open)panel.close();for(const p of photos.values())URL.revokeObjectURL(p.url);drafts.clear();focused=null;photos.clear();requests.clear();members=[];at=0;receivedAt=0;rosterSeq=0;focus='';list.replaceChildren();rosterChanged()}}
+ return {receive,preload,face,sender,members:()=>members,refresh,reset(){closeActivityPage(false);publicActivity.stop();directTools.reset({cancel:true});for(const p of stopPending.values())clearTimeout(p.timer);stopPending.clear();stopFeedback.clear();stopAccepted.clear();halt();fetching=null;last=0;faces='';if(panel.open)panel.close();for(const p of photos.values())URL.revokeObjectURL(p.url);drafts.clear();focused=null;photos.clear();requests.clear();members=[];at=0;receivedAt=0;rosterSeq=0;focus='';list.replaceChildren();rosterChanged()}}
 }
 
