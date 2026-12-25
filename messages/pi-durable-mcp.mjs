@@ -9,13 +9,13 @@ const require=createRequire(import.meta.url);
 const uuid=id=>typeof id==='string'&&/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(id);
 const prefix='mcp__turtle_hares__';
 
-export async function openExistingThMcp(profile,{signal}={}){
+export async function openExistingThMcp(profile,{signal,automationRun}={}){
  if(!uuid(profile?.id)||!validPiProvider(profile))throw Error('Configured Pi identity required.');
  const use=require('../control/bridge-deps.cjs');
  const {Client}=use('@modelcontextprotocol/sdk/client/index.js');
  const {StdioClientTransport}=use('@modelcontextprotocol/sdk/client/stdio.js');
  const transport=new StdioClientTransport({command:process.execPath,args:[fileURLToPath(new URL('../mcp.cjs',import.meta.url))],cwd:fileURLToPath(new URL('..',import.meta.url)),
-   env:{...process.env,CODEX_THREAD_ID:'',TURTLE_HARES_AGENT_ID:profile.id},stderr:'pipe'});
+   env:{...process.env,CODEX_THREAD_ID:'',TURTLE_HARES_AGENT_ID:profile.id,TURTLE_HARES_AUTOMATION_RUN_ID:automationRun||''},stderr:'pipe'});
  const client=new Client({name:'turtle-hares-pi-durable',version:'1.0.0'});
  try{signal?.throwIfAborted();await client.connect(transport,{signal,timeout:10000});signal?.throwIfAborted();return client}
  catch(error){await client.close().catch(()=>{});throw error}
@@ -39,14 +39,15 @@ export async function listScopedThTools(client,{signal}={}){
  return [...items.values()];
 }
 
-export async function createScopedDurableMcp({sdk,pi,client,profile,owner,isCurrent,currentJobs,authorizeJob,search=searchToolCatalog,signal,observe}){
+export async function createScopedDurableMcp({sdk,pi,client,profile,owner,isCurrent,currentJobs,authorizeJob,search=searchToolCatalog,signal,observe,automationRun,authorizeAutomation}){
  if(!uuid(profile?.id)||!validPiProvider(profile)||!owner?.device||typeof isCurrent!=='function'||typeof currentJobs!=='function'||typeof authorizeJob!=='function'||!sdk?.createRegistry||!sdk.defineTool||!sdk.defineExtension)throw Error('Existing paired identity and authorization required.');
  const check=()=>{if(!isCurrent())throw Error('Pairing changed.')};check();
  const note=(name,state,ok)=>{try{observe?.({stationTool:{name,state,...(typeof ok==='boolean'?{ok}:{})}})}catch{}};
  const catalog=await listScopedThTools(client,{signal});check();
  async function authorized(args){
    check();
-   if(!args||typeof args!=='object'||Array.isArray(args)||Object.hasOwn(args,'caller')||Object.hasOwn(args,'actor'))throw Error('Invalid paired tool arguments.');
+   if(!args||typeof args!=='object'||Array.isArray(args)||Object.hasOwn(args,'caller')||Object.hasOwn(args,'actor')||Object.hasOwn(args,'automationRun'))throw Error('Invalid agent tool arguments.');
+   if(automationRun){if(!uuid(automationRun)||typeof authorizeAutomation!=='function'||await authorizeAutomation(automationRun)!==true)throw Error('Scheduled run is no longer authorized.');check();return}
    for(const job of await currentJobs()||[]){
      if(uuid(job?.id)&&job.phone?.device===owner.device&&job.desktop?.worker?.kind==='pi'&&job.desktop.worker.threadId===profile.id&&job.desktop.worker.model===profile.model&&await authorizeJob(job)===true){check();return}
    }

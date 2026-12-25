@@ -1165,7 +1165,7 @@ const api=(name,body={},signal)=>realtime.ready()&&realtime.supports(name)?
     automationSeal:payload=>{must(registered&&!rotating&&!stopped&&peer?.code&&keys,'Pairing unavailable.');return keys.seal({kind:'automation-definition',body:JSON.stringify(payload)})},
     currentDevice:()=>registered&&!rotating?peer?.code:undefined,
     agentAliases:device=>profiles.aliases(device),agentProfileCatalog:(rows,key)=>profiles.catalog(rows,key),
-    piAgent:key=>piAgents.profile(key),piRows:()=>piAgents.rows(),runPi:id=>piAgents.run(id),dispatchPi:(...args)=>piAgents.dispatch(...args),startPiAutomation:(...args)=>piAgents.startAutomation(...args),
+    piAgent:key=>piAgents.profile(key),piRows:()=>piAgents.rows(),runPi:id=>piAgents.run(id),dispatchPi:(...args)=>piAgents.dispatch(...args),startPiAutomation:(...args)=>piAgents.startAutomation(...args),piAutomationActive:(...args)=>piAgents.automationActive(...args),
     recoverPi:(...args)=>piAgents.recover(...args),
     piDiagnostic:(id,device)=>piAgents.diagnostic(id,device),
     owns:device=>!!(device&&registered&&!rotating&&peer?.code===device),
@@ -1516,11 +1516,11 @@ const api=(name,body={},signal)=>realtime.ready()&&realtime.supports(name)?
       if(op==='phone_send_image'){
         must(typeof args.jpeg==='string'&&args.jpeg.length<=4133336&&[args.width,args.height].every(n=>Number.isInteger(n)&&n>0&&n<=2304),'Invalid image.')
         const [image]=unpackPhotos(Buffer.from(args.jpeg,'base64'))
-        return send({author:args.model||'astra',agentLabel:args.agentLabel,agentKey:args.agentKey,body:args.body,reply:args.reply,ongoing:args.ongoing||undefined,photo:{width:args.width,height:args.height,count:1,captioned:true}},args.requestKey,peer?.code,image)
+        return send({author:args.model||'astra',agentLabel:args.agentLabel,agentKey:args.agentKey,body:args.body,reply:args.reply,ongoing:args.ongoing||undefined,photo:{width:args.width,height:args.height,count:1,captioned:true}},args.requestKey,args.expectedDevice||peer?.code,image)
       }
       if(op==='phone_send'){
         const cardType=['decision','question','approval','action'].includes(args.cardType)?args.cardType:undefined
-        return send({author:args.model||'astra',agentLabel:args.agentLabel,agentKey:args.agentKey,body:args.body,title:args.title,detail:args.detail,ask:args.needsReply===true||!!cardType,reply:args.reply,cardType,voiceEnrollment:args.voiceEnrollment&&cardType==='action'?true:undefined,ongoing:args.ongoing||undefined},args.requestKey)
+        return send({author:args.model||'astra',agentLabel:args.agentLabel,agentKey:args.agentKey,body:args.body,title:args.title,detail:args.detail,ask:args.needsReply===true||!!cardType,reply:args.reply,cardType,voiceEnrollment:args.voiceEnrollment&&cardType==='action'?true:undefined,ongoing:args.ongoing||undefined},args.requestKey,args.expectedDevice)
       }
       if(op==='phone_disconnect'){
         await boot()

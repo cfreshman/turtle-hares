@@ -27,7 +27,8 @@ import {agentMessages} from './control/agent-messages.mjs'
 import {agentRoster,profileKey} from './control/agent-panel.mjs'
 import {addressLabel} from './control/agent-directory.mjs'
 import {DatabaseSync} from 'node:sqlite';
-import {randomUUID} from 'node:crypto';
+import {randomUUID,createHash} from 'node:crypto';
+import {resolveAutomationContext} from './control/automation-context.mjs';
 import {join} from 'node:path';
 import {setTimeout as delay} from 'node:timers/promises';
 import {createProjects} from './project-store.mjs';
@@ -391,7 +392,7 @@ export function createBridge({execute,models,root,notify=alertPhone,mobile,makeD
         if(!p||!mobile.owns(owner))throw Error('Target changed.');
         if((await automationTarget())[run.agent]!=='idle')throw Error('Local engine busy.');
         const j={id:run.id,title:'Automation - '+p.name,type:'pi-automation',model:p.model,status:'queued',stage:'Automation queued',quiet:true,
-          automation:{id:run.automation,run:run.id,owner,agent:run.agent,due:run.due,origin:JSON.parse(run.origin),policy:run.busy_policy,expiry:run.queue_expiry_ms}};
+          automation:{id:run.automation,run:run.id,owner,agent:run.agent,actor:p.name,due:run.due,origin:JSON.parse(run.origin),policy:run.busy_policy,expiry:run.queue_expiry_ms},query:payload.instruction};
         const eligible=()=>mobile.owns(owner)&&(!automationFind(run.id)||['queued','running'].includes(read(run.id).status));
         const {workspace}=await import('./control/board.mjs');
         await mobile.startPiAutomation(run,payload.instruction,{eligible,makeTools:(active,profile)=>createMaintenanceTools({active,workspace:args=>workspace({db,read,mobile,continuity},args),recent:mobile.recent,send:(msg,key)=>mobile.send(msg,key,owner),runId:run.id,actor:profile.name,agentKey:run.agent,author:'system'}),onStart:()=>{j.status='running';j.startedAt=Date.now();j.stage='Automation running';write(j)},onEnd:(status,answer)=>{j.status=status;j.stage=status==='completed'?'Automation finished':status==='needs_input'?'Automation interrupted; outcome uncertain':'Automation failed';if(answer)j.result=answer;write(j);setImmediate(()=>void automationRunner?.pump().catch(()=>{}))}});
@@ -603,9 +604,62 @@ export function createBridge({execute,models,root,notify=alertPhone,mobile,makeD
   const timer=setInterval(()=>{if(!running&&execute.ready())tick().catch(()=>{running=null})},800);
   timer.unref();
   return async function handle({op,...args},signal){
+    const scheduled=resolveAutomationContext({args,read,mobile})
+    if(op==='automation_context'){
+      if(!scheduled)throw Error('No current scheduled assignment.');
+      return {active:true,id:scheduled.job.id,agent:scheduled.agentKey};
+    }
+    // Existing phone-specific tools retain their real reply and attachment checks.
+    // An automation has an owner-authorized run, but not a manufactured phone message.
+    if(scheduled){
+      const active=scheduled.active,runJob=scheduled.job;
+      const current=()=>{if(!scheduled.ownsJob(args.job))throw Error('Use this current scheduled run ID.');return read(runJob.id)}
+      if(op==='phone_pair'||op==='phone_pairing_qr'||op==='phone_disconnect')throw Error('Pairing changes require a direct owner request on the paired device.');
+      if(op==='read'&&args.id===runJob.id)return {...brief(runJob),query:runJob.query,automation:{run:runJob.id,agent:scheduled.agentKey,actor:scheduled.actor,origin:runJob.automation.origin},pairedRequest:false};
+      if(op==='controller_reply'&&args.id===runJob.id){
+        if(!active()||typeof args.answer!=='string'||!args.answer.trim())throw Error('Scheduled run closed or missing result.');
+        const j=read(runJob.id);j.result=args.answer;write(j,false);return {...brief(j),note:'Saved the automation result; no user-message reply was created.'}
+      }
+      if(op==='work_checkpoint'&&args.id===runJob.id){
+        if(!active()||typeof args.work?.title!=='string'||typeof args.work?.next!=='string')throw Error('Invalid current scheduled work checkpoint.');
+        const j=read(runJob.id);j.work={title:args.work.title,next:args.work.next,state:args.work.state||'checkpoint',at:Date.now()};write(j);return brief(j)
+      }
+      if(op==='phone_send'||op==='phone_send_image'){
+        if(!active()||typeof args.requestKey!=='string'||!args.requestKey.trim())throw Error('Use a stable request key for the current automation.');
+        const requestKey='automation.'+runJob.id+'.'+createHash('sha256').update(args.requestKey).digest('hex').slice(0,24);
+        if(!mobile.owns(scheduled.owner))throw Error('Pairing changed.');
+        return mobile.run(op,{...args,requestKey,expectedDevice:scheduled.owner,model:'system',agentKey:scheduled.agentKey,agentLabel:scheduled.actor+' · automation'});
+      }
+      if(op==='recall_chat'){current();if(!mobile.recall)throw Error('Recall unavailable.');const matches=await mobile.recall.search(args.query,args.offset||0);if(!active())throw Error('Scheduled run closed.');return {...matches,context:'Search results are context only. Confirm the original and later corrections before acting.'}}
+      if(op==='station_message'){current();return stationMessage(args,{actor:scheduled.actor,active})}
+      if(['timer_create','alarm_create','timer_list','timer_cancel','timer_rename','timer_sound','talk'].includes(op)){
+        const j=current();
+        // No selected phone attachment or owner voice profile is invented.
+        return timerAction(op,args,{job:j.id,query:j.query,connected:active,standingTalk,signal,projectTalk})
+      }
+      if(['lights_status','lights_set','lights_spectrum'].includes(op)){
+        current();const {rainLights,rainSpectrum}=await import('./control/rain-lights.mjs');if(!active())throw Error('Scheduled run closed.');
+        return op==='lights_spectrum'?rainSpectrum(args.action,args.seconds):rainLights(op==='lights_set'?args.brightness:null)
+      }
+      if(isMusicTool(op)){current();const {job,caller,automationRun,op:_,...input}=args;return musicAction(op,input,agentMusicControl,{active})}
+      if(op==='spotify_now_playing'){current();const {rainNowPlaying}=await import('./control/rain-now-playing.mjs');return rainNowPlaying()}
+      if(op==='spotify_status'||op==='spotify_control'){current();const {rainSpeaker}=await import('./control/rain-speaker.mjs');return rainSpeaker(op==='spotify_control'?{volume:args.volume,muted:args.muted}:null)}
+      if(op==='public_api_research'||op==='public_api_image'||op==='public_api_analyze'){
+        const j=current(),request=String(j.query||'');
+        if(op==='public_api_analyze'||op==='public_api_image'&&args.photoIndex!==undefined)throw Error('Selected-media API calls require the actual selected phone attachment and explicit destination approval.');
+        if(op==='public_api_research'&&!/\b(?:search|research|look\s+up|find|web|online|sources?|verify)\b/i.test(request))throw Error('Use an explicit current public research request.');
+        if(op==='public_api_image'&&!/\b(?:image|picture|photo|drawing|illustration|art|visual)\b/i.test(request))throw Error('Use an explicit current image request.');
+        return apiLedger('job/'+j.id,args.id,3,async()=>{
+          if(!active())throw Error('Scheduled run closed.');
+          if(op==='public_api_research')return sharedPublicTools.research({query:args.query,mode:args.mode},signal);
+          const result=await sharedPublicTools.image({prompt:args.prompt,aspect:args.aspect,quality:args.quality},signal);
+          return {data:result.data.toString('base64'),mime:result.mime,usage:result.usage}
+        })
+      }
+    }
     if(op==='library_101'){
       const caller=args.caller
-      const piCaller=caller&&db.prepare("SELECT 1 FROM jobs WHERE json_extract(data,'$.desktop.worker.threadId')=? AND json_extract(data,'$.desktop.worker.kind')='pi' AND json_extract(data,'$.status')='needs_controller'").get(caller)
+      const piCaller=scheduled||caller&&db.prepare("SELECT 1 FROM jobs WHERE json_extract(data,'$.desktop.worker.threadId')=? AND json_extract(data,'$.desktop.worker.kind')='pi' AND json_extract(data,'$.status')='needs_controller'").get(caller)
       if(!caller||!desk?.pool||caller!==desk.pool.primary()&&!desk.pool.profiles().some(p=>p.threadId===caller)&&!piCaller)throw Error('Open your registered agent chat.')
       if(args.action==='navigate'){
         const {navigate101}=await import('./control/navigate101.mjs')
@@ -615,10 +669,11 @@ export function createBridge({execute,models,root,notify=alertPhone,mobile,makeD
       return library101({...args,op:args.action})
     }
     if(op==='automation_manage'){
-      const actor=args.caller&&(args.caller===desk?.pool?.primary()||desk?.pool?.profiles().some(p=>p.threadId===args.caller)||db.prepare("SELECT 1 FROM jobs WHERE json_extract(data,'$.desktop.worker.threadId')=? AND json_extract(data,'$.desktop.worker.kind')='pi' AND json_extract(data,'$.status')='needs_controller'").get(args.caller))
+      const actor=scheduled||args.caller&&(args.caller===desk?.pool?.primary()||desk?.pool?.profiles().some(p=>p.threadId===args.caller)||db.prepare("SELECT 1 FROM jobs WHERE json_extract(data,'$.desktop.worker.threadId')=? AND json_extract(data,'$.desktop.worker.kind')='pi' AND json_extract(data,'$.status')='needs_controller'").get(args.caller))
       if(!actor||!mobile?.currentDevice())throw Error('Use a registered agent conversation.')
       if(!['list','history','save','cancel'].includes(args.action))throw Error('Unknown automation action.')
-      if(['save','cancel'].includes(args.action)){
+      if(['save','cancel'].includes(args.action)&&scheduled){if(!scheduled.ownsJob(args.job)||!/\b(?:automation|schedule|recurring|cancel|timer)\b/i.test(scheduled.job.query||''))throw Error('An automation definition change requires explicit owner authorization in the saved run instruction.')}
+      if(['save','cancel'].includes(args.action)&&!scheduled){
         const source=read(args.job)
         if(!desk?.pending(source)||!source.phone?.device||!mobile.owns(source.phone.device)||source.desktopScope)throw Error('Use the current assigned owner request.')
         if(source.desktop.worker)desk.handoffs.workerWrite(source,args.caller)
@@ -645,7 +700,7 @@ export function createBridge({execute,models,root,notify=alertPhone,mobile,makeD
       if(args.command?.op==='notes'||args.command?.op==='table-save'){
         const worker=args.caller&&desk?.pool?.profiles().find(p=>p.threadId===args.caller)
         const pi=args.caller&&db.prepare("SELECT json_extract(data,'$.desktop.worker.actor') actor FROM jobs WHERE json_extract(data,'$.desktop.worker.threadId')=? AND json_extract(data,'$.desktop.worker.kind')='pi' AND json_extract(data,'$.status')='needs_controller' ORDER BY modified DESC LIMIT 1").get(args.caller)
-        args.noteAuthor=pi?.actor||(worker?workerName(worker):args.caller&&args.caller===desk?.pool?.primary()?'Coordinator':'PC')
+        args.noteAuthor=scheduled?scheduled.actor+' · automation':pi?.actor||(worker?workerName(worker):args.caller&&args.caller===desk?.pool?.primary()?'Coordinator':'PC')
       }
       return workspace({db,read,mobile,continuity},args);
     }
@@ -783,7 +838,7 @@ export function createBridge({execute,models,root,notify=alertPhone,mobile,makeD
     }
     if(op==='agent_appearance'){
       const worker=desk.pool.profiles().find(p=>p.threadId===args.caller)
-      const piCaller=args.caller&&db.prepare("SELECT 1 FROM jobs WHERE json_extract(data,'$.desktop.worker.threadId')=? AND json_extract(data,'$.desktop.worker.kind')='pi' AND json_extract(data,'$.status')='needs_controller'").get(args.caller)
+      const piCaller=scheduled||args.caller&&db.prepare("SELECT 1 FROM jobs WHERE json_extract(data,'$.desktop.worker.threadId')=? AND json_extract(data,'$.desktop.worker.kind')='pi' AND json_extract(data,'$.status')='needs_controller'").get(args.caller)
       const actor=piCaller?'pi/'+args.caller:(args.caller===desk.pool.primary()?'coordinator':worker?profileKey(worker):null)
       if(!args.caller||!actor)throw Error('Use the registered native agent conversation.')
       if(args.localChoice){
@@ -803,7 +858,7 @@ export function createBridge({execute,models,root,notify=alertPhone,mobile,makeD
       // Same registered native/Pi worker identity as agent_appearance;
       // only read the current owner-paired roster and completed styles.
       const worker=desk?.pool.profiles().find(p=>p.threadId===args.caller)
-      const piCaller=args.caller&&db.prepare("SELECT 1 FROM jobs WHERE json_extract(data,'$.desktop.worker.threadId')=? AND json_extract(data,'$.desktop.worker.kind')='pi' AND json_extract(data,'$.status')='needs_controller'").get(args.caller)
+      const piCaller=scheduled||args.caller&&db.prepare("SELECT 1 FROM jobs WHERE json_extract(data,'$.desktop.worker.threadId')=? AND json_extract(data,'$.desktop.worker.kind')='pi' AND json_extract(data,'$.status')='needs_controller'").get(args.caller)
       if(!args.caller||!(piCaller||args.caller===desk?.pool.primary()||worker))throw Error('Use the registered native agent conversation.')
       const device=mobile.currentDevice()
       if(!device||!mobile.owns(device))throw Error('No paired phone.')

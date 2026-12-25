@@ -441,7 +441,7 @@ export function piAgentChat({db,identity,send,readImages,activity,work,leaseLoca
    if(!isLocalPiProfile(p)||run.owner!==owner.device||!uuid(run.id)||!eligible())throw Error('Local automation target unavailable.');
    const lock=lockFor(owner,p.id);
    if(active.has(lock))throw Error('Local engine busy.');
-   const controller=new AbortController(),operation={controller,owner,automation:true};
+   const controller=new AbortController(),operation={controller,owner,automation:true,runId:run.id};
    const currentRun=()=>valid(owner)&&!controller.signal.aborted&&active.get(lock)===operation&&eligible();
    active.set(lock,operation);
    let releaseReady,rejectReady;const ready=new Promise((res,rej)=>{releaseReady=res;rejectReady=rej});
@@ -456,8 +456,8 @@ export function piAgentChat({db,identity,send,readImages,activity,work,leaseLoca
        operation.station.begin({type:'pi-automation',model:p.model,automation:{id:run.id,agent:run.agent,owner:owner.device}});
        const observe=event=>operation.station.observe(event);
        operation.localRuntime=await loadLocalRuntime(operation.localLease,observe);
-       const runtime=operation.localRuntime.runtime||operation.localRuntime;
-       const result=await runPiMaintenance({profile:p,owner,db,runtime,run,instruction,active:currentRun,tools:makeTools(currentRun,p),signal:controller.signal,observe});
+       const runtime=operation.localRuntime.runtime||operation.localRuntime,pi=operation.localRuntime.pi;
+       const result=await runPiMaintenance({profile:p,owner,db,runtime,pi,run,instruction,active:currentRun,tools:makeTools(currentRun,p),signal:controller.signal,observe});
        completed=true;onEnd('completed',result.answer);
      }catch(error){if(!started)rejectReady(error);else onEnd(controller.signal.aborted?'needs_input':'failed');}
      finally{try{await operation.localRuntime?.runtime?.dispose?.();await operation.station?.end(completed?'completed':'failed')}catch{}finally{operation.localLease?.close();active.delete(lock)}}
@@ -526,5 +526,6 @@ export function piAgentChat({db,identity,send,readImages,activity,work,leaseLoca
    ensure(owner)
    return {state:turn?.state||'unknown',...(failure?{failure:safePiFailure(failure.stage,failure.status,failure.at,failure)}:{})}
  }
- return {rows,profile,run,dispatch,recover,stop,diagnostic,stopNamed,startAutomation}
+ function automationActive(runId,profileId,ownerId){try{const owner=current(),o=active.get(lockFor(owner,profileId));return owner.device===ownerId&&o?.automation===true&&o.runId===runId&&!o.controller.signal.aborted}catch{return false}}
+ return {rows,profile,run,dispatch,recover,stop,diagnostic,stopNamed,startAutomation,automationActive}
 }
