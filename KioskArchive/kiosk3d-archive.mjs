@@ -5,6 +5,7 @@ import {createReadStream} from 'node:fs';
 import {join,resolve} from 'node:path';
 import {openKiosk3DArchive,inspectKiosk3DTar,validKiosk3DId,validHash,defaultKiosk3DArchive} from './kiosk3d-reader.mjs';
 export {openKiosk3DArchive,readCurrentKiosk3D,readKiosk3DArtifact,defaultKiosk3DArchive} from './kiosk3d-reader.mjs';
+import {openKiosk3DSemantic} from './kiosk3d-semantic.mjs';
 async function hashFile(path){const h=createHash('sha256');for await(const chunk of createReadStream(path))h.update(chunk);return h.digest('hex')}
 async function currentBody(req){
  const length=Number(req.headers['content-length']);
@@ -12,13 +13,31 @@ async function currentBody(req){
  const chunks=[];let count=0;for await(const chunk of req){count+=chunk.length;if(count>length)throw Error('Invalid display receipt.');chunks.push(chunk)}
  if(count!==length)throw Error('Invalid display receipt.');return JSON.parse(Buffer.concat(chunks).toString('utf8'));
 }
-export function makeKiosk3DArchive(root=defaultKiosk3DArchive()){
+export function makeKiosk3DArchive(root=defaultKiosk3DArchive(),{autoIndex=false,semanticFactory=openKiosk3DSemantic}={}){
  const base=resolve(root),archive=openKiosk3DArchive(base);let active=false;
+ let semantic,indexChain=Promise.resolve(),pendingAuto=false;
+ const semantics=()=>semantic??=semanticFactory({root:base,archive});
+ const index=options=>{const task=indexChain.then(()=>semantics().index(options));indexChain=task.catch(()=>{});return task};
+ // Archive acknowledgement is independent of the local embedding worker. Serialize
+ // explicit and automatic indexing, and coalesce receipts without changing any tar.
+ const requestIndex=()=>{if(!autoIndex||pendingAuto)return;pendingAuto=true;queueMicrotask(()=>{pendingAuto=false;void index({limit:20}).then(result=>{if(result.failed?.length)console.warn('Kiosk 3D semantic records pending:',result.failed.length)}).catch(()=>console.warn('Kiosk 3D semantic indexing deferred'))})};
+ requestIndex();
  return async function handle(req,reply,sendArtifact){
   const raw=req.url||'',split=raw.indexOf('?'),pathname=split<0?raw:raw.slice(0,split),query=new URLSearchParams(split<0?'':raw.slice(split+1));
   if(pathname!=='/kiosk3d_archive'&&!pathname.startsWith('/kiosk3d_archive/'))return false;
   if(pathname==='/kiosk3d_archive'&&req.method==='GET'){
    try{reply(200,await archive.list({query:query.get('query')||''}))}catch{reply(503,{error:'3D catalogue unavailable'})}return true;
+  }
+  if(pathname==='/kiosk3d_archive/semantic'){
+   if(req.method!=='GET'){reply(405,{error:'Unsupported semantic operation'});return true}
+   const text=query.get('query'),limit=query.has('limit')?Number(query.get('limit')):undefined;
+   if(!text?.trim()||text.length>600||limit!==undefined&&(!Number.isInteger(limit)||limit<1||limit>50)){reply(400,{error:'Invalid semantic query'});return true}
+   try{reply(200,await semantics().search({query:text,limit}))}catch{reply(503,{error:'Local semantic search unavailable'})}return true;
+  }
+  if(pathname==='/kiosk3d_archive/semantic/index'){
+   if(req.method!=='POST'){reply(405,{error:'Unsupported semantic operation'});return true}
+   let args;try{args=await currentBody(req);if(!args||typeof args!=='object'||Array.isArray(args)||Object.keys(args).some(k=>k!=='limit')||args.limit!==undefined&&(!Number.isInteger(args.limit)||args.limit<1||args.limit>20))throw Error()}catch{reply(400,{error:'Invalid semantic index request'});return true}
+   try{reply(200,await index(args))}catch{reply(503,{error:'Local semantic indexing unavailable'})}return true;
   }
   if(pathname==='/kiosk3d_archive/current'){
    if(req.method==='GET'){reply(200,await archive.readCurrent());return true}
@@ -48,7 +67,7 @@ export function makeKiosk3DArchive(root=defaultKiosk3DArchive()){
    const final=join(dir,id+'-archive.tar');
    try{
     const existing=await stat(final);
-    if(existing.size===size&&await hashFile(final)===sha){await inspectKiosk3DTar(final,id,{expectedSha256:sha});reply(200,{ok:true,id,sha256:sha,bytes:size,existing:true});return true}
+    if(existing.size===size&&await hashFile(final)===sha){await inspectKiosk3DTar(final,id,{expectedSha256:sha});reply(200,{ok:true,id,sha256:sha,bytes:size,existing:true});requestIndex();return true}
     reply(409,{error:'Archive ID already exists'});return true;
    }catch(e){if(e.code!=='ENOENT')throw e}
    const disk=await statfs(base);if(disk.bavail*disk.bsize<size){reply(507,{error:'Archive storage low'});return true}
@@ -63,11 +82,11 @@ export function makeKiosk3DArchive(root=defaultKiosk3DArchive()){
    try{await link(temp,final)}catch(e){
     if(e.code!=='EEXIST')throw e;
     const existing=await stat(final);
-    if(existing.size===size&&await hashFile(final)===sha){reply(200,{ok:true,id,sha256:sha,bytes:size,existing:true});return true}
+    if(existing.size===size&&await hashFile(final)===sha){reply(200,{ok:true,id,sha256:sha,bytes:size,existing:true});requestIndex();return true}
     reply(409,{error:'Archive ID already exists'});return true;
    }
    await unlink(temp).then(()=>{temp=null}).catch(()=>{});
-   reply(200,{ok:true,id,sha256:sha,bytes:size});return true;
+   reply(200,{ok:true,id,sha256:sha,bytes:size});requestIndex();return true;
   }catch{reply(422,{error:'3D archive not committed'});return true}
   finally{if(handleFile)await handleFile.close().catch(()=>{});if(temp)await unlink(temp).catch(()=>{});active=false}
  };

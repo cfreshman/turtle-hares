@@ -15,9 +15,11 @@ From the PC repository, browse or retrieve explicitly:
     node KioskArchive/kiosk3d-archive-tool.mjs list lantern
     node KioskArchive/kiosk3d-archive-tool.mjs read <completed-id>
     node KioskArchive/kiosk3d-archive-tool.mjs current
+    node KioskArchive/kiosk3d-archive-tool.mjs semantic_search "nocturnal animal"
+    node KioskArchive/kiosk3d-archive-tool.mjs semantic_index
     node KioskArchive/kiosk3d-archive-tool.mjs download <completed-id> sculpture.glb <new-output-path>
     node KioskArchive/kiosk3d-archive-tool.mjs download <completed-id> --bundle <new-tar-path>
 
-These use the dedicated local catalogue, not a model or an external search. The same source supplies the Station current-model reader. An actual loaded TV acknowledgement reports the run ID and exact GLB SHA; if the newly displayed run has not arrived yet, its current identity is retained but the GLB stays unavailable. Never substitute the most recent archived object for the displayed one.
+These use the dedicated local catalogue and existing pinned offline MiniLM text embedding model. Newly committed archive descriptions are indexed asynchronously; sidecars live on the same E: archive drive, outside immutable tars. The same source supplies the Station current-model reader. An actual loaded TV acknowledgement reports the run ID and exact GLB SHA; if the newly displayed run has not arrived yet, its current identity is retained but the GLB stays unavailable. Never substitute the most recent archived object for the displayed one.
 
-The existing pinned mTLS endpoint supports POST /kiosk3d_archive/<id> (completed tar receipt), GET /kiosk3d_archive (catalogue), GET /kiosk3d_archive/<id> (metadata), GET /kiosk3d_archive/<id>/file?name=<declared-member>, GET /kiosk3d_archive/<id>/download (original tar), and GET/POST /kiosk3d_archive/current (actual display acknowledgement). No separate listener or new connection is needed.
+The existing pinned mTLS endpoint supports POST /kiosk3d_archive/<id> (completed tar receipt), GET /kiosk3d_archive (catalogue), GET /kiosk3d_archive/<id> (metadata), GET /kiosk3d_archive/<id>/file?name=<declared-member>, GET /kiosk3d_archive/<id>/download (original tar), and GET/POST /kiosk3d_archive/current (actual display acknowledgement). GET /kiosk3d_archive/semantic?query=...&limit=10 searches the local vectors; POST /kiosk3d_archive/semantic/index indexes existing records with an optional JSON limit. No separate listener or new connection is needed.

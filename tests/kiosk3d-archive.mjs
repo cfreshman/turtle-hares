@@ -31,8 +31,8 @@ function makeTar(id,{extra,manifestMismatch=false,badModel=false}={}){
  chunks.push(...entry('archive-manifest.json',Buffer.from(JSON.stringify(manifest))),Buffer.alloc(1024));
  return {body:Buffer.concat(chunks),modelSha:sha(files.get('sculpture.glb')),model:files.get('sculpture.glb')};
 }
-async function setup(t){
- const dir=await mkdtemp(join(tmpdir(),'dot-kiosk3d-test-')),temp=await realpath(tmpdir()),route=makeKiosk3DArchive(dir);
+async function setup(t,options){
+ const dir=await mkdtemp(join(tmpdir(),'dot-kiosk3d-test-')),temp=await realpath(tmpdir()),route=makeKiosk3DArchive(dir,options);
  t.after(async()=>{const actual=await realpath(dir);if(resolve(actual).startsWith(resolve(temp)+sep)&&actual.includes('dot-kiosk3d-test-'))await rm(actual,{recursive:true,force:true})});
  const id='run-'+randomUUID(),fixture=makeTar(id),rootArchive=openKiosk3DArchive(dir);
  async function call({url='/kiosk3d_archive/'+id,method='POST',payload=fixture.body,hash=sha(payload),size=payload.length,contentType='application/x-tar',midstream}={}){
@@ -91,7 +91,18 @@ test('existing pinned certificate gate precedes relay and 3D archive routes',asy
  const src=await readFile(new URL('../KioskArchive/kiosk-archive-server.mjs',import.meta.url),'utf8');
  const gate=src.indexOf('if(!req.socket.authorized||req.socket.getPeerCertificate()?.fingerprint256!==pin)'),relay=src.indexOf('if(relay&&await relay.handle(req,res))return'),archive=src.indexOf('if(await archive3d(req,reply,item=>'),old=src.indexOf('if(await handleArtworkRoute(req,reply))return');
  assert(gate>=0&&relay>gate&&archive>relay&&old>archive);
- assert.match(src,/const archive3d=makeKiosk3DArchive\(\)/);
+ assert.match(src,/const archive3d=makeKiosk3DArchive\(undefined,\{autoIndex:true\}\)/);
  const reader=await readFile(new URL('../KioskArchive/kiosk3d-reader.mjs',import.meta.url),'utf8');
  assert.match(reader,/process\.env\.TH_KIOSK3D_ARCHIVE_ROOT\|\|'E:\/turtle-hares\/kiosk3d-archive'/);
+});
+
+test('pinned semantic routes and archive receipt trigger use the same dedicated index',async t=>{
+ const calls=[],searches=[];
+ const {call}=await setup(t,{autoIndex:true,semanticFactory:({archive})=>({async index(options){calls.push({options,count:(await archive.list()).items.length});return {indexed:1,failed:[]}},async search(options){searches.push(options);return {matches:[{id:'fixture'}]}}})});
+ assert.equal((await call({url:'/kiosk3d_archive/semantic?query=fish&limit=2',method:'GET'})).status,200);
+ assert.deepEqual(searches,[{query:'fish',limit:2}]);assert.equal((await call({url:'/kiosk3d_archive/semantic?query=fish&limit=0',method:'GET'})).status,400);
+ assert.equal((await call()).status,200);
+ const indexed=await call({url:'/kiosk3d_archive/semantic/index',method:'POST',payload:Buffer.from(JSON.stringify({limit:1})),contentType:'application/json'});
+ assert.equal(indexed.status,200);assert(calls.some(x=>x.count===1&&x.options.limit===20));assert(calls.some(x=>x.count===1&&x.options.limit===1));
+ assert.equal((await call({url:'/kiosk3d_archive/semantic/index',method:'POST',payload:Buffer.from(JSON.stringify({path:'arbitrary'})),contentType:'application/json'})).status,400);
 });
