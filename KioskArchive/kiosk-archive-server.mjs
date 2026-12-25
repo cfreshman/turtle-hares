@@ -19,7 +19,11 @@ const server=https.createServer({key:get('server.key'),cert:get('server.crt'),ca
  const reply=(status,body)=>{res.writeHead(status,{'Content-Type':'application/json','Cache-Control':'no-store','Connection':'close'});res.end(JSON.stringify(body))}
  if(!req.socket.authorized||req.socket.getPeerCertificate()?.fingerprint256!==pin){reply(403,{error:'Unauthorized'});return}
  if(relay&&await relay.handle(req,res))return
- if(await archive3d(req,reply))return
+ if(await archive3d(req,reply,item=>{
+   const name=encodeURIComponent(item.name.split('/').at(-1)).replace(/['()*!]/g,c=>'%'+c.charCodeAt(0).toString(16));
+   res.writeHead(200,{'Content-Type':item.mime,'Content-Length':item.bytes,'X-Archive-Sha256':item.sha256,'Content-Disposition':"attachment; filename*=UTF-8''"+name,'Cache-Control':'no-store','Connection':'close'});
+   const stream=item.stream();stream.once('error',()=>res.destroy());res.once('close',()=>stream.destroy());stream.pipe(res)
+ }))return
  try{if(await handleArtworkRoute(req,reply))return}catch{reply(503,{error:'Artwork store unavailable'});return}
  if(req.method!=='POST'||!['/kiosk_archive','/kiosk_preview'].includes(req.url)||req.headers['content-type']!=='application/json'){reply(404,{error:'Not found'});return}
  const size=Number(req.headers['content-length'])
