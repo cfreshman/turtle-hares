@@ -1,13 +1,5 @@
 import {searchToolCatalog} from '../control/tool-discovery.mjs'
-// Match native Pi's schema eligibility rule before activating an existing tool.
-function declarable(schema){
- if(Array.isArray(schema))return schema.every(declarable)
- if(!schema||typeof schema!=='object')return true
- return Object.entries(schema).every(([key,value])=>{
-   if(key==='properties'&&value&&typeof value==='object'&&!Array.isArray(value))return Object.entries(value).every(([name,property])=>/^[A-Za-z0-9_.-]{1,64}$/.test(name)&&declarable(property))
-   return ['const','enum','default','examples'].includes(key)||declarable(value)
- })
-}
+import {toolSchemaDeclarable} from './pi-tool-index.mjs';
 export function createSemanticToolSearchExtension(nativeFactory,{search=searchToolCatalog}={}){
  return pi=>{
    // Retain the SDK's validated parameters, exposure and native tool identity.
@@ -17,7 +9,7 @@ export function createSemanticToolSearchExtension(nativeFactory,{search=searchTo
      promptSnippet:'Find actual tool capabilities by meaning; retrieve another result by exact tool name.',
      async execute(_id,{query,limit},signal){
        const active=pi.getActiveTools()
-       const candidates=pi.getAllTools().filter(t=>['codemode','deferred'].includes(t.exposure)&&!active.includes(t.name)&&declarable(t.parameters))
+       const candidates=pi.getAllTools().filter(t=>['codemode','deferred'].includes(t.exposure)&&!active.includes(t.name)&&toolSchemaDeclarable(t.parameters))
        const catalog=candidates.map(t=>({name:t.name,description:t.description||'',inputSchema:t.parameters}))
        const result=await search(catalog,{query,limit},{signal})
        const name=result.definition?.name

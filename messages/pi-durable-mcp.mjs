@@ -7,7 +7,7 @@ import {searchToolCatalog} from '../control/tool-discovery.mjs';
 import {validPiProvider} from './pi-local-provider.mjs';
 const require=createRequire(import.meta.url);
 const uuid=id=>typeof id==='string'&&/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(id);
-const prefix='mcp__turtle_hares__';
+import {directThTool,thModelToolName,formatToolIndex} from './pi-tool-index.mjs';
 
 export async function openExistingThMcp(profile,{signal,automationRun}={}){
  if(!uuid(profile?.id)||!validPiProvider(profile))throw Error('Configured Pi identity required.');
@@ -54,7 +54,7 @@ export async function createScopedDurableMcp({sdk,pi,client,profile,owner,isCurr
    throw Error('No current paired assignment authorizes that tool call.');
  }
  const tools=catalog.map(def=>sdk.defineTool({
-   name:prefix+def.name,description:def.description,parameters:def.inputSchema,deferred:true,callers:['model'],replay:'unsafe',
+   name:thModelToolName(def.name),description:def.description,parameters:def.inputSchema,...(directThTool(def.name)?{}:{deferred:true}),callers:['model'],replay:'unsafe',
    async execute(args,api,context){
      context.abortSignal?.throwIfAborted();await authorized(args);
      note(def.name,'running');let result;
@@ -89,7 +89,7 @@ export async function createScopedDurableMcp({sdk,pi,client,profile,owner,isCurr
      await authorized({});
      const deferred=(await api.agent(context)).deferred;
      const allowed=new Set(deferred.map(t=>t.name));
-     const docs=catalog.map(d=>({...d,name:prefix+d.name})).filter(d=>allowed.has(d.name));
+     const docs=catalog.map(d=>({...d,name:thModelToolName(d.name)})).filter(d=>allowed.has(d.name));
      note('tool_search','running');let found;
      try{found=await search(docs,{query,limit},{signal:context.abortSignal});note('tool_search','complete',true)}catch(error){note('tool_search','complete',false);throw error}check();
      const top=docs.find(d=>d.name===found.definition?.name);
@@ -99,6 +99,6 @@ export async function createScopedDurableMcp({sdk,pi,client,profile,owner,isCurr
  });
  const registry=sdk.createRegistry();
  registry.install(sdk.defineExtension({name:'turtle-hares-development',tools:development}));
- registry.install(sdk.defineExtension({name:'turtle-hares-shared',tools:[...tools,toolSearch]}));
+ registry.install(sdk.defineExtension({name:'turtle-hares-shared',tools:[...tools,toolSearch],sections:[{key:'tool_index',render:({agent})=>formatToolIndex([...agent.tools,...agent.deferred])}]}));
  return {registry,scope:catalog.map(d=>d.name),development:development.map(d=>d.name),verifiedExistingPipeline:development.length>=7&&catalog.length>0};
 }
