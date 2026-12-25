@@ -51,6 +51,7 @@ const boardEdit=z.object({
 const model=z.enum(['auto','qwen4','spark4','spark17','bonsai','llama']);
 const memoryName=z.string().min(1).max(64).regex(/^[-a-z0-9._]+$/i);
 const defs=[
+  ['openresearch','Full native OpenResearch / alphaXiv CLI on the PC, accessible from any Turtle Hares agent. For official skill documentation use args=["skill"], module docs ["skill","orx-lit-review"], or ["--help"]; use every genuine orx subcommand as needed for literature retrieval, project/experiment management, runs, evidence, metrics, compute and research workflows. Pass native CLI arguments as separate strings. Returns native stdout, stderr and exit status. No shell or separate agent is used by this wrapper.',{args:z.array(z.string()).describe('Native orx argument vector, e.g. ["paper","1706.03762"].')},'openresearch'],
   ['talk','Speak through Rain at fixed 20% speech gain. Default M5 warm local Rain Supertonic 3. Choose another F1-F5/M1-M5, builtin eSpeak, or authorized My Voice only when Cyrus explicitly selected that voice in the current paired request. Never choose a different voice yourself. No soundtrack or substitution. Check timer_list for delivery.',{job:id,id,text:z.string().trim().min(1).max(220),voice:z.enum(['builtin','F1','F2','F3','F4','F5','M1','M2','M3','M4','M5','owner']).default('M5'),profile:z.string().trim().min(1).max(40).optional()},'talk'],
   ['station_message','Read, set or clear the one current Station display message. Read current author, text and importance when useful. Importance is visibility for agent judgment, not automatic arbitration. Set plain text and integer importance 0-100; clear removes the current display message. Only your current assigned paired request.',{job:id,action:z.enum(['read','set','clear']),text:z.string().trim().min(1).max(1200).optional(),importance:z.number().int().min(0).max(100).optional()},'station_message'],
   ['timer_create','Start a named Rain timer immediately with default ding. Seconds from 1 to 604800. Custom sound may be attached afterward. On current explicit request only. Use fresh id, reuse on retry.',{job:id,id,name:z.string().trim().min(1).max(100),seconds:z.number().int().min(1).max(604800)},'timer_create'],
@@ -181,6 +182,10 @@ for(const [name,description,inputSchema,op,readOnly=false] of [...defs,...projec
         }
         const output=value=>({content:[{type:'text',text:JSON.stringify(value)}]})
         if(automationRun)await bridge('automation_context');
+        if(op==='openresearch'){
+          const {openResearch}=await import('./control/openresearch.mjs');
+          return output(await openResearch(args.args,{signal:extra.signal}));
+        }
         if(op==='list_generated_images'||op==='open_generated_image'){
           const {render}=await import('./control/render.mjs')
           if(op==='list_generated_images')return output(await render('library'))
