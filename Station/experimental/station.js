@@ -30,7 +30,7 @@ function glimmerLogicalEvents(value,now){const groups=[],run=glimmerRun||'initia
    if(!initGroup){initGroup={id:'initial-status',kind:'status',at:init.at,text:''};groups.push(initGroup)}
    initGroup.text=init.parts.map(p=>p+'.').join(' ');initGroup.at=init.at;continue;
  }
- const last=groups.at(-1);if(e.kind==='output'&&last?.kind==='output'){last.text+=text;last.at=Math.max(last.at,e.at)}else groups.push({...e,text:phase==='Finished'?'Finished.':text});
+ const last=groups.at(-1);if(e.kind==='output'&&last?.kind==='output'){last.text+=text;last.at=Math.max(last.at,e.at)}else groups.push({...e,text:phase==='Finished'?'Finished.':['Canceled','Cancelled'].includes(phase)?'Canceled.':text});
  }while(glimmerInitialPhases.size>40)glimmerInitialPhases.delete(glimmerInitialPhases.keys().next().value);return groups}
 async function pollGlimmer(){
  if(glimmerBusy)return;glimmerBusy=true;try{const response=await fetch('/api/glimmer',{cache:'no-store',signal:AbortSignal.timeout(1500)});if(!response.ok)return;const value=await response.json();const now=Date.now();if(typeof value.run==='string')glimmerRun=value.run;for(const e of glimmerLogicalEvents(value,now)){const sourceId=(glimmerRun||'initial')+':'+e.id,text=e.text;if(glimmerSourceText.get(sourceId)===text)continue;glimmerSourceText.set(sourceId,text);const parts=glimmerWrap(text);for(const [i,part] of parts.entries()){const id=sourceId+':'+i,existing=glimmerEvents.get(id);if(existing){if(existing.el.textContent!==part){existing.el.textContent=part;existing.at=e.at;glimmerSeen.set(id,e.at)}continue}if(glimmerSeen.has(id))continue;
