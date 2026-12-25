@@ -33,7 +33,12 @@ if(eye&&map&&dashboard&&panel&&host){
   visible=showMap;cancel();dashboard.hidden=showMap;panel.hidden=!showMap
   map.setAttribute('aria-pressed',String(showMap));eye.setAttribute('aria-pressed',String(!showMap))
   if(!showMap)return
-  if(!pane)pane=createTablePane({host,readSnapshot,loadCamera:initialCamera,saveCamera:(_id,value)=>{camera=value}})
+  if(!pane){
+   pane=createTablePane({host,readSnapshot,loadCamera:initialCamera,saveCamera:(_id,value)=>{camera=value}})
+   // Station uses the same official Phosphor close mark as the header icons.
+   const close=panel.querySelector('.tableDisplayActions [aria-label="Close item"]')
+   if(close){const ns='http://www.w3.org/2000/svg',svg=document.createElementNS(ns,'svg'),path=document.createElementNS(ns,'path');svg.setAttribute('viewBox','0 0 256 256');svg.setAttribute('aria-hidden','true');svg.setAttribute('fill','currentColor');path.setAttribute('d',"M205.66,194.34a8,8,0,0,1-11.32,11.32L128,139.31,61.66,205.66a8,8,0,0,1-11.32-11.32L116.69,128,50.34,61.66A8,8,0,0,1,61.66,50.34L128,116.69l66.34-66.35a8,8,0,0,1,11.32,11.32L139.31,128Z");svg.append(path);close.replaceChildren(svg)}
+  }
   void refresh()
  }
  // Only completed taps on the desktop backdrop dismiss an open item.

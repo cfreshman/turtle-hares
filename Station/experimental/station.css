@@ -849,6 +849,7 @@ html[data-crt="off"][data-crt-progress]::after{
 .station-main-view .tableDisplay .tablePaper{max-width:none;flex:0 1 auto;min-height:0;padding:38px 42px 34px}
 .station-main-view .tableDisplay .tablePaper h2{padding-right:42px;margin-bottom:22px}
 .station-main-view .tableDisplay .tableDisplayActions{position:absolute;top:12px;right:12px;padding:0;border:0;background:transparent;display:flex;justify-content:flex-end}
-.station-main-view .tableDisplay .tableDisplayActions .tableRound{width:38px;height:38px;min-height:38px;color:#171716;background:transparent;border:0}
+.station-main-view .tableDisplay .tableDisplayActions .tableRound{display:grid;place-items:center;width:38px;height:38px;min-height:38px;margin:0;padding:0;line-height:0;color:#171716;background:transparent;border:0}
+.station-main-view .tableDisplay .tableDisplayActions .tableRound svg{display:block;width:24px;height:24px}
 .station-main-view .tableDisplay .tableDisplayActions .tableRound:hover{background:#00000012}
 @media(max-width:600px){.station-main-view .tableDisplay .tablePaper{padding:30px 24px 24px}}
