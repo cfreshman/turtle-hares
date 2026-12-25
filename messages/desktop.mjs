@@ -193,12 +193,24 @@ const api=(name,body={},signal)=>realtime.ready()&&realtime.supports(name)?
       if(next?.reader===keys&&next?.device===peer?.code){profileSeen.delete(next.message.id);void sendProfiles(next.message,next.direct)}
     }
   }
+  const stopReceipts=new Map()
+  async function receiveAgentStop(packet,msg,reader){
+    const device=peer?.code,active=()=>registered&&!stopped&&!rotating&&reader===keys&&device===peer?.code
+    if(!active()||packet?.from!=='phone'||packet.device!==device||msg.id!==packet.id||!Number.isSafeInteger(packet.at)||packet.at>Date.now()+5000||Date.now()-packet.at>30000)return
+    for(const [id,row] of stopReceipts)if(Date.now()-row.at>60000)stopReceipts.delete(id)
+    if(stopReceipts.has(packet.id))return
+    const accepted=piAgents.stopNamed?.(msg.agentKey,'stop',device,msg.stopToken)===true
+    stopReceipts.set(packet.id,{at:Date.now()})
+    const answer=await reader.seal({kind:'agentStopResult',body:'Agent stop',reply:msg.id,agentKey:msg.agentKey,stopToken:msg.stopToken,accepted})
+    if(active())await api('live',{...answer,mediaLane:true},AbortSignal.timeout(7000))
+  }
   async function receiveDirectLive(packet){
     const reader=keys,device=peer?.code
     if(!reader||!registered||stopped||rotating||packet?.from!=='phone'||packet.device!==device||!Number.isSafeInteger(packet.seq)||!Number.isSafeInteger(packet.at))return
     const msg=await reader.open(packet)
     if(reader!==keys||!registered||rotating||stopped||peer?.code!==device||msg.id!==packet.id)return
     if(msg.kind==='agentRequest'){if(Date.now()-packet.at<=30000)await sendProfiles(msg,true);return}
+    if(msg.kind==='agentStopRequest'&&typeof msg.stopToken==='string')return receiveAgentStop(packet,msg,reader)
     // Keep treatment and timing of existing media commands identical.
     if(['nowPlayingControl','nowPlayingStatusRequest'].includes(msg.kind))return receiveMediaPacket(packet,msg,reader,true)
   }
@@ -880,6 +892,7 @@ const api=(name,body={},signal)=>realtime.ready()&&realtime.supports(name)?
               }}).catch(()=>{})
             }
             if(msg.kind==='agentRequest')void sendProfiles(msg).catch(()=>{})
+            if(msg.kind==='agentStopRequest'&&typeof msg.stopToken==='string')void receiveAgentStop(packet,msg,packetReader).catch(()=>{})
             if(msg.kind==='rateReply'&&typeof msg.ref==='string'){
               const row=get("SELECT box FROM received WHERE id=? AND device=?",msg.ref,startDevice)
               const reader=keys

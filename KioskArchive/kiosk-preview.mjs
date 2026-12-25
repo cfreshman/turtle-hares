@@ -7,7 +7,7 @@ const keys=['id','generator','displayedAt','observedAt','producerOnline','source
 export async function acceptPreview(p){
  if(!p||typeof p!=='object'||Array.isArray(p)||Object.keys(p).length!==keys.length||keys.some(k=>!Object.hasOwn(p,k)))throw Error('Invalid preview schema');
  if(typeof p.id!=='string'||! /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(p.id))throw Error('Invalid preview id');
- if(!['loyal-puli-30b','neutrino-2','IntroSVG-Qwen2.5-VL-7B.Q6_K','gemma4:latest'].includes(p.generator)||typeof p.producerOnline!=='boolean')throw Error('Invalid preview provenance');
+ if(!['loyal-puli-30b','neutrino-2','IntroSVG-Qwen2.5-VL-7B.Q6_K','gemma4:latest','agent-authored-svg'].includes(p.generator)||typeof p.producerOnline!=='boolean')throw Error('Invalid preview provenance');
  const now=Date.now(),at=Date.parse(p.observedAt),shown=Date.parse(p.displayedAt);
  if(typeof p.observedAt!=='string'||typeof p.displayedAt!=='string'||!Number.isFinite(at)||!Number.isFinite(shown)||Math.abs(now-at)>120000||shown>at+5000||shown<0)throw Error('Invalid preview timestamp');
  if(!/^[a-f0-9]{64}$/.test(p.sourceSha256)||!/^[a-f0-9]{64}$/.test(p.imageSha256)||typeof p.imageBase64!=='string'||p.imageBase64.length>8*1024*1024)throw Error('Invalid preview checksum');

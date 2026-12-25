@@ -5,7 +5,7 @@ import {randomUUID} from 'node:crypto'
 import {piPublicCatalog,piConversationIdentity} from './pi-model-profiles.mjs'
 import {piConversationTurn,disposePiSession} from './pi-conversation-turn.mjs'
 import {openDurablePilot,durableUsage} from './pi-durable-pilot.mjs'
-import {createLocalPiRuntime,isLocalPiProfile,validPiProvider} from './pi-local-provider.mjs'
+import {createLocalPiRuntime,isLocalPiProfile,isMacPiProfile,validPiProvider} from './pi-local-provider.mjs'
 import {stationLocalStream} from '../control/station-local-stream.mjs'
 import {runPiMaintenance} from './pi-automation.mjs'
 import {safePiFailure,classifyPiFailure} from '../control/chat-diagnostics.mjs'
@@ -120,9 +120,9 @@ export function piAgentChat({db,identity,send,readImages,activity,work,leaseLoca
  async function rows(){
    const owner=current(),items=[]
    for(const p of await loadProfiles()){
-     const busy=active.has(lockFor(owner,p.id))
-     items.push({key:'pi/'+p.id,name:p.name,role:isLocalPiProfile(p)?'Local lead':'Worker',host:'PC',provider:p.provider,model:p.model,
-       ...(isLocalPiProfile(p)?{localModel:true,monikers:['Glimmer','Muse Glimmer']}:{}),color:isLocalPiProfile(p)?'#52c8a8':'#92c9f4',acceptsImage:p.inputs?.includes('image')===true,detail:isLocalPiProfile(p)?'Muse Glimmer 1.5 30B':p.model,thinking:p.thinking||'off',status:busy?'Working':'Ready',busy})
+     const running=active.get(lockFor(owner,p.id)),busy=!!running; const stopToken=running?.automation?running.runId:running?.job?.id
+     items.push({key:'pi/'+p.id,name:p.name,role:isMacPiProfile(p)?'Local worker':isLocalPiProfile(p)?'Local lead':'Worker',host:isMacPiProfile(p)?'Macbroke':'PC',provider:p.provider,model:p.model,
+       ...(isLocalPiProfile(p)?{localModel:true,monikers:isMacPiProfile(p)?['Neutrino-2','Neutrino']:['Glimmer','Muse Glimmer']}:{}),color:isLocalPiProfile(p)?'#52c8a8':'#92c9f4',acceptsImage:p.inputs?.includes('image')===true,detail:isMacPiProfile(p)?'Neutrino-2':isLocalPiProfile(p)?'Muse Glimmer 1.5 30B':p.model,thinking:p.thinking||'off',status:busy?'Working':'Ready',busy,...(busy&&!running.controller.signal.aborted&&uuid(stopToken)?{stopToken}:{})})
    }
    ensure(owner);return items
  }
@@ -222,7 +222,7 @@ export function piAgentChat({db,identity,send,readImages,activity,work,leaseLoca
    await running.ready.catch(()=>{});ensure(owner);
    if(!eligible()||job.pairedRequest===false)throw Error('Current paired request closed.');
    if(!running.durable||active.get(lockFor(owner,p.id))!==running){await running.done;return run(job.id,job,eligible)}
-   if(isLocalPiProfile(p)&&job.phone.photo)throw Error('The local Glimmer profile is text-only.');
+   if(isLocalPiProfile(p)&&job.phone.photo)throw Error('The local Pi profile is text-only.');
    const images=job.phone.photo?await readImages({id:job.phone.message,photo:{count:job.phone.photoCount||1}},owner):[];
    if(!eligible())throw Error('Current paired request closed.');
    if(!running.durable||active.get(lockFor(owner,p.id))!==running){await running.done;return run(job.id,job,eligible)}
@@ -317,9 +317,8 @@ export function piAgentChat({db,identity,send,readImages,activity,work,leaseLoca
          stage='provider-availability';
          if(typeof leaseLocalPiModel!=='function')throw Error('Local Pi engine unavailable.');
          operation.localLease=await leaseLocalPiModel({model:p.model,signal:controller.signal,progress:text=>{if(text&&valid(owner))void progress(owner,p,job.phone.message,text).catch(()=>{})}});
-         operation.station=stationLocalStream();
-         operation.station.begin({...job,model:p.model});
-         operation.localRuntime=await loadLocalRuntime(operation.localLease,event=>operation.station.observe(event));
+         if(p.model==='glimmer'){operation.station=stationLocalStream();operation.station.begin({...job,model:p.model});}
+         operation.localRuntime=await loadLocalRuntime(operation.localLease,event=>operation.station?.observe(event));
        }
        const [restored,loaded]=await Promise.all([operation.session||native&&after===null?[]:legacyHistory(owner,conversation,after??0),local?operation.localRuntime:runtime()])
        const rt=loaded.runtime||loaded,pi=loaded.pi
@@ -327,7 +326,7 @@ export function piAgentChat({db,identity,send,readImages,activity,work,leaseLoca
        if(!local)await available(owner,p.provider)
        ensure(owner)
        stage='read-attachments'
-       if(local&&job.phone.photo)throw Error('The local Glimmer profile is text-only.');
+       if(local&&job.phone.photo)throw Error('The local Pi profile is text-only.');
        const images=job.phone.photo?await readImages({id:job.phone.message,photo:{count:job.phone.photoCount||1}},owner):[]
        ensure(owner)
        await progress(owner,p,job.phone.message,'Thinking').catch(()=>{})
@@ -452,9 +451,8 @@ export function piAgentChat({db,identity,send,readImages,activity,work,leaseLoca
        if(!currentRun())throw Error('Automation inactive.');
        if(run.busy_policy==='queue'&&Date.now()-run.due>=run.queue_expiry_ms)throw Error('Automation expired.');
        onStart(p);started=true;releaseReady();
-       operation.station=stationLocalStream();
-       operation.station.begin({type:'pi-automation',model:p.model,automation:{id:run.id,agent:run.agent,owner:owner.device}});
-       const observe=event=>operation.station.observe(event);
+       if(p.model==='glimmer'){operation.station=stationLocalStream();operation.station.begin({type:'pi-automation',model:p.model,automation:{id:run.id,agent:run.agent,owner:owner.device}});}
+       const observe=event=>operation.station?.observe(event);
        operation.localRuntime=await loadLocalRuntime(operation.localLease,observe);
        const runtime=operation.localRuntime.runtime||operation.localRuntime,pi=operation.localRuntime.pi;
        const result=await runPiMaintenance({profile:p,owner,db,runtime,pi,run,instruction,active:currentRun,signal:controller.signal,observe});
@@ -499,13 +497,13 @@ export function piAgentChat({db,identity,send,readImages,activity,work,leaseLoca
    })
    return target
  }
- function stopNamed(key,text,device){
+ function stopNamed(key,text,device,expected){
    // Existing deterministic stop vocabulary; never create or prompt a session.
    if(typeof key!=='string'||!key.startsWith('pi/')||typeof text!=='string'||!stopRequest(text.trim()))return false
    const id=key.slice(3)
    if(!uuid(id)||stopped||identity()?.device!==device)return false
    const owner=current(),running=active.get(lockFor(owner,id))
-   if(!running)return false
+   if(!running)return false; const token=running.automation?running.runId:running.job?.id; if(expected!==undefined&&(running.controller.signal.aborted||!uuid(expected)||token!==expected))return false
    running.stopping=true;running.controller.abort();return true
  }
  async function stop(){

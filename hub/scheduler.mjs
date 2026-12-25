@@ -42,6 +42,14 @@ export function nextWeekly(s,after){
  fail('No weekly occurrence within eight days')
 }
 function first(s,now){if(s.kind==='once')return s.at;if(s.kind==='interval')return s.startAt;if(s.kind==='weekly')return nextWeekly(s,now-1);return null}
+function resumeAt(s,due,ordinal,now){
+ if(s.kind==='event'||due===null)return null
+ if(s.kind==='once')return due>now?due:null
+ if(s.kind==='weekly')return due>now?due:nextWeekly(s,now)
+ if(s.count!==null&&ordinal>=s.count)return null
+ const at=due>now?due:due+(Math.floor((now-due)/s.everyMs)+1)*s.everyMs
+ return int(at,1)?at:null
+}
 function next(s,due,ordinal){if(s.kind==='once'||s.kind==='event')return null;if(s.kind==='interval'){if(s.count!==null&&ordinal>=s.count)return null;const v=due+s.everyMs;return int(v,1)?v:null}return nextWeekly(s,due)}
 export function matches(condition,payload){
  if(!condition)return true
@@ -56,13 +64,14 @@ export function matches(condition,payload){
 export function createAutomationStore(path,{clock=Date.now}={}){
  const db=new DatabaseSync(path)
  db.exec('PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON; PRAGMA busy_timeout=3000; CREATE TABLE IF NOT EXISTS automations(owner TEXT,id TEXT,agent TEXT NOT NULL,envelope TEXT NOT NULL,schedule TEXT NOT NULL,enabled INTEGER NOT NULL,next_at INTEGER,ordinal INTEGER NOT NULL,version INTEGER NOT NULL,created INTEGER NOT NULL,updated INTEGER NOT NULL,busy_policy TEXT NOT NULL,queue_expiry_ms INTEGER NOT NULL,PRIMARY KEY(owner,id)); CREATE TABLE IF NOT EXISTS automation_runs(owner TEXT,id TEXT,automation TEXT,run_key TEXT NOT NULL,agent TEXT NOT NULL,envelope TEXT NOT NULL,origin TEXT NOT NULL,due INTEGER NOT NULL,created INTEGER NOT NULL,updated INTEGER NOT NULL,state TEXT NOT NULL,dispatch_id TEXT,error TEXT,busy_policy TEXT NOT NULL,queue_expiry_ms INTEGER NOT NULL,schedule TEXT NOT NULL,PRIMARY KEY(owner,id),UNIQUE(owner,automation,run_key),FOREIGN KEY(owner,automation) REFERENCES automations(owner,id)); CREATE TABLE IF NOT EXISTS automation_events(owner TEXT,topic TEXT,event_id TEXT,at INTEGER,PRIMARY KEY(owner,topic,event_id)); CREATE INDEX IF NOT EXISTS automation_due ON automations(enabled,next_at); CREATE INDEX IF NOT EXISTS automation_run_state ON automation_runs(owner,state,due);')
+ db.exec('CREATE TABLE IF NOT EXISTS automation_cancellations(owner TEXT NOT NULL,id TEXT NOT NULL,at INTEGER NOT NULL,PRIMARY KEY(owner,id),FOREIGN KEY(owner,id) REFERENCES automations(owner,id))')
  const sql=(q,...a)=>db.prepare(q).run(...a)
  const one=(q,...a)=>db.prepare(q).get(...a)
  const all=(q,...a)=>db.prepare(q).all(...a)
  const atomic=f=>{db.exec('BEGIN IMMEDIATE');try{let x=f();db.exec('COMMIT');return x}catch(e){db.exec('ROLLBACK');throw e}}
- const read=(owner,id)=>one('SELECT * FROM automations WHERE owner=? AND id=?',owner,id)
+ const read=(owner,id)=>one('SELECT a.*,c.at AS cancelled_at FROM automations a LEFT JOIN automation_cancellations c ON a.owner=c.owner AND a.id=c.id WHERE a.owner=? AND a.id=?',owner,id)
  const pub=r=>r&&({...r,schedule:JSON.parse(r.schedule),enabled:!!r.enabled})
- const list=owner=>all('SELECT * FROM automations WHERE owner=? ORDER BY created,id',owner).map(pub)
+ const list=owner=>all('SELECT a.*,c.at AS cancelled_at FROM automations a LEFT JOIN automation_cancellations c ON a.owner=c.owner AND a.id=c.id WHERE a.owner=? ORDER BY a.created,a.id',owner).map(pub)
  function save(owner,{id,version,agent,envelope,schedule,enabled=true,busyPolicy='queue',queueExpiryMs=900000}){
   if(!nonempty(owner)||!nonempty(agent)||!nonempty(envelope)||typeof enabled!=='boolean'||!['queue','discard'].includes(busyPolicy)||!int(queueExpiryMs,1))fail('Invalid automation')
   const s=validateSchedule(schedule),now=clock()
@@ -70,16 +79,19 @@ export function createAutomationStore(path,{clock=Date.now}={}){
    const old=id&&read(owner,id)
    if(id&&(!old||old.version!==version))fail('Automation version conflict')
    if(!id)id=randomUUID()
+   if(old?.cancelled_at!==null&&old?.cancelled_at!==undefined)fail('Automation is cancelled')
    const changed=!old||JSON.stringify(s)!==old.schedule
-   const due=changed?first(s,now):old.next_at
+   const due=changed?first(s,now):old.enabled===0&&enabled?resumeAt(s,old.next_at,old.ordinal,now):old.next_at
    if(old)sql('UPDATE automations SET agent=?,envelope=?,schedule=?,enabled=?,next_at=?,ordinal=?,version=version+1,updated=?,busy_policy=?,queue_expiry_ms=? WHERE owner=? AND id=?',agent,envelope,JSON.stringify(s),+enabled,due,changed?0:old.ordinal,now,busyPolicy,queueExpiryMs,owner,id)
-   else sql('INSERT INTO automations VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)',owner,id,agent,envelope,JSON.stringify(s),+enabled,due,0,1,now,now,busyPolicy,queueExpiryMs)
+   else sql('INSERT INTO automations(owner,id,agent,envelope,schedule,enabled,next_at,ordinal,version,created,updated,busy_policy,queue_expiry_ms) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)',owner,id,agent,envelope,JSON.stringify(s),+enabled,due,0,1,now,now,busyPolicy,queueExpiryMs)
+   if(old&&old.enabled!==+enabled)sql("UPDATE automation_runs SET state='discarded',error='Paused before dispatch',updated=? WHERE owner=? AND automation=? AND state='queued'",now,owner,id)
    return pub(read(owner,id))
   })
  }
  function cancel(owner,id,version){return atomic(()=>{
   const old=read(owner,id);if(!old||old.version!==version)fail('Automation version conflict')
   sql('UPDATE automations SET enabled=0,next_at=NULL,updated=?,version=version+1 WHERE owner=? AND id=?',clock(),owner,id)
+  sql('INSERT OR IGNORE INTO automation_cancellations(owner,id,at) VALUES(?,?,?)',owner,id,clock())
   sql("UPDATE automation_runs SET state='cancelled',updated=? WHERE owner=? AND automation=? AND state='queued'",clock(),owner,id)
   return pub(read(owner,id))
  })}
@@ -118,7 +130,7 @@ export function createAutomationStore(path,{clock=Date.now}={}){
  }
  function claim(owner,targets={}){return atomic(()=>{
   const now=clock()
-  const waiting=all("SELECT * FROM automation_runs WHERE owner=? AND state='queued' ORDER BY due,id",owner)
+  const waiting=all("SELECT r.* FROM automation_runs r JOIN automations a ON a.owner=r.owner AND a.id=r.automation WHERE r.owner=? AND r.state='queued' AND a.enabled=1 ORDER BY r.due,r.id",owner)
   let selected=null
   for(const r of waiting){
    const status=own(targets,r.agent)?targets[r.agent]:null

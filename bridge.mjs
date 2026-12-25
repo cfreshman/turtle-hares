@@ -372,12 +372,14 @@ export function createBridge({execute,models,root,notify=alertPhone,mobile,makeD
   let running;
   const automationDevice=()=>mobile?.currentDevice?.()
   const automationFind=id=>{try{return read(id)}catch{return null}}
-  const piAutomationProfile=async key=>{if(!key?.startsWith('pi/'))return null;const p=await mobile?.piAgent?.(key).catch(()=>null);return p?.provider==='th-local-llama'&&p.model==='glimmer'&&p.runtime==='durable'?p:null};
+  const piAutomationProfile=async key=>{if(!key?.startsWith('pi/'))return null;const p=await mobile?.piAgent?.(key).catch(()=>null);return p?.runtime==='durable'&&(p.provider==='th-local-llama'&&p.model==='glimmer'||p.provider==='th-mac-neutrino'&&p.model==='neutrino-2')?p:null};
   for(const row of db.prepare("SELECT data FROM jobs WHERE json_extract(data,'$.type')='pi-automation' AND json_extract(data,'$.status') IN ('queued','running')").all()){const j=JSON.parse(row.data);j.status='needs_input';j.stage='Automation interrupted; prior effects may be partial';write(j)}
   const automationTarget=async()=>{
     const model=models().find(m=>m.id==='qwen4'&&m.installed&&!m.retired)
     const piRows=await mobile?.piRows?.().catch(()=>[])||[];
+    const remote=piRows.some(p=>p.localModel&&p.provider==='th-mac-neutrino')?await (await import('./control/neutrino-local-lease.mjs')).neutrinoStatus():null;
     const targets=Object.fromEntries(piRows.filter(p=>p.localModel&&p.provider==='th-local-llama'&&p.model==='glimmer').map(p=>[p.key,p.busy||running||!execute.ready()?'busy':'idle']));
+    for(const p of piRows.filter(p=>p.localModel&&p.provider==='th-mac-neutrino'&&p.model==='neutrino-2'))targets[p.key]=p.busy||remote?.busy?'busy':remote?.available?'idle':'unknown';
     if(!model)return targets;
     const reserved=db.prepare("SELECT 1 FROM jobs WHERE json_extract(data,'$.model')='qwen4' AND json_extract(data,'$.type')='local' AND json_extract(data,'$.status') IN ('queued','running') LIMIT 1").get()
     return {...targets,'local/qwen4':reserved?'busy':running||!execute.ready()?'unknown':'idle'}
@@ -655,6 +657,23 @@ export function createBridge({execute,models,root,notify=alertPhone,mobile,makeD
           return {data:result.data.toString('base64'),mime:result.mime,usage:result.usage}
         })
       }
+    }
+    if(op==='kiosk_artwork_instructions'||op==='kiosk_publish_artwork'){
+      const j=read(args.job);
+      const active=()=>{
+        if(scheduled)return scheduled.ownsJob(args.job);
+        const current=read(args.job);
+        if(!args.caller||!desk?.pending(current)||!current.phone?.device||!mobile.owns(current.phone.device)||current.desktopScope)return false;
+        if(current.desktop.worker)desk.handoffs.workerWrite(current,args.caller);
+        else if(current.desktop.threadId!==args.caller)return false;
+        return true
+      };
+      if(!active())throw Error('Use your current authorized artwork assignment or scheduled run ID.');
+      const {artworkInstructions,publishArtwork}=await import('./KioskArchive/kiosk-artwork-publish.mjs');
+      if(op==='kiosk_artwork_instructions')return {instructions:await artworkInstructions()};
+      const agent=scheduled?scheduled.actor:j.desktop?.worker?.actor||j.desktop?.actor||'Coordinator';
+      const model=scheduled?j.model:j.desktop?.worker?.model||j.model||'unknown';
+      return publishArtwork({id:args.id,source:args.svg,agent,model,job:j.id},{active,signal})
     }
     if(op==='library_101'){
       const caller=args.caller

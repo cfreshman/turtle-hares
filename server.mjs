@@ -108,6 +108,7 @@ import {peerService} from './control/peer-service.mjs'
 import {cyrusWebcast} from './voice-notes/webcast.mjs'
 // Reserve the same one local GPU worker for the entire Durable turn, including tools/steering.
 async function leaseLocalPiModel({model,signal,progress,rejectIfBusy=false}){
+  if(model==='neutrino-2')return (await import('./control/neutrino-local-lease.mjs')).leaseNeutrino({signal,progress,rejectIfBusy});
   if(rejectIfBusy&&active)throw Error("Local engine busy.")
   while(active){signal.throwIfAborted();await delay(300,undefined,{signal})}
   signal.throwIfAborted();active=true;let closed=false;
