@@ -452,7 +452,7 @@ function fitAgentsLayout(){
  const panel=document.querySelector('.diagnostics');if(!panel||!matchMedia('(min-width:1800px) and (min-height:1040px)').matches)return;
  const gap=parseFloat(getComputedStyle(panel).rowGap)||16,h=panel.clientHeight,hasMessage=!!currentMessage,hasAgents=agentDataKnown&&agentActive>0,budget=h-gap*((hasMessage?1:0)+(hasAgents?1:0)+1);
  const minSystem=195,minAudio=230;
- const desiredAgent=hasAgents?64+Math.ceil(agentActive/3)*94:0,minAgent=hasAgents?Math.min(220,desiredAgent):0;
+ const desiredAgent=hasAgents?64+Math.ceil(Math.min(agentActive,6)/3)*94:0,minAgent=hasAgents?Math.min(220,desiredAgent):0;
  if(budget<minSystem+minAudio+minAgent)return;
  let msg=0;
  if(hasMessage){
@@ -468,15 +468,14 @@ function fitAgentsLayout(){
 function renderAgents(d){
  const a=d.agents,known=fresh(a,30000)&&Array.isArray(a.value),rows=known?a.value:[];
  agentActive=rows.filter(r=>r.state==='active').length;agentRows=rows.length;agentDataKnown=known;document.querySelector('.agents-panel').hidden=!known||agentActive===0;
- const open=rows.filter(r=>r.state==='open'||r.state==='attention').length;
- const summary=$('agent-summary');summary.replaceChildren();if(known){const n=document.createElement('b');n.textContent=agentActive?agentActive+' working':(open?'No verified agents working':'No agents working');n.className=agentActive?'active-count':'';const rest=document.createElement('span');rest.textContent='';summary.append(n,rest)}else summary.textContent='Roster unavailable';
  const sign=JSON.stringify([known,rows,agentExpanded]);if(sign===agentSignature)return;agentSignature=sign;
- const list=$('agent-roster');list.replaceChildren();list.dataset.activeCount=String(agentActive);
+ const list=$('agent-roster');list.replaceChildren();list.dataset.activeCount=String(Math.min(agentActive,6));
  if(!known){const p=document.createElement('p');p.className='agent-empty';p.textContent='Cannot verify roster'+(fresh(d.work,30000)?' / '+d.work.value.counts.running+' local running jobs':'');list.append(p)}
  else if(!agentActive){list.hidden=true}
  else{
-  list.hidden=false;const shown=rows.filter(r=>r.state==='active');
+  list.hidden=false;const active=rows.filter(r=>r.state==='active'),shown=active.slice(0,active.length>6?5:6);
   for(const r of shown){const item=document.createElement('div');item.className='agent-row '+r.state;item.setAttribute('role','listitem');const dot=document.createElement('i');dot.className='agent-dot';const text=document.createElement('div');const name=document.createElement('strong');name.textContent=r.name;const status=document.createElement('small');status.textContent=r.status+(r.host&&r.host!=='PC'?' / '+r.host:'');text.append(name,status);if(typeof r.portrait==='string'&&/^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/.test(r.portrait)&&r.portrait.length<17100){const image=document.createElement('img');image.className='agent-portrait';image.alt='';image.src=r.portrait;item.append(image)}else{const placeholder=document.createElement('div');placeholder.className='agent-portrait missing';placeholder.setAttribute('aria-label','Portrait unavailable');placeholder.textContent='—';item.append(placeholder)}item.append(text);list.append(item)}
+  if(active.length>6){const more=document.createElement('div');more.className='agent-overflow';more.setAttribute('role','listitem');more.textContent='+'+(active.length-shown.length)+' more';list.append(more)}
  }
  fitAgentsLayout();
 }
