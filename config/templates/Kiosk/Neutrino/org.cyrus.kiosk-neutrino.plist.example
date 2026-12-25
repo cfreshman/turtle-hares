@@ -1,0 +1,37 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>EnvironmentVariables</key>
+	<dict>
+		<key>FERMION_CACHE_DIR</key>
+		<string>/Users/owner/dev/turtle-hares/work/dot-neutrino2/fermion-cache</string>
+		<key>FERMION_HOME</key>
+		<string>/Users/owner/dev/turtle-hares/work/dot-neutrino2/fermion-home</string>
+		<key>FERMION_MODEL_DIR</key>
+		<string>/Users/owner/dev/turtle-hares/work/dot-neutrino2/fermion-home/models</string>
+		<key>HF_HOME</key>
+		<string>/Users/owner/dev/turtle-hares/work/dot-neutrino2/hf-cache</string>
+		<key>HF_HUB_DISABLE_TELEMETRY</key>
+		<string>1</string>
+		<key>HF_HUB_OFFLINE</key>
+		<string>1</string>
+	</dict>
+	<key>Label</key>
+	<string>org.cyrus.kiosk-neutrino</string>
+	<key>ProgramArguments</key>
+	<array>
+		<string>/Users/owner/dev/turtle-hares/work/dot-neutrino2/.venv/bin/python</string>
+		<string>-B</string>
+		<string>/Users/owner/dev/turtle-hares/work/dot-neutrino2/svg_adapter.py</string>
+	</array>
+	<key>RunAtLoad</key>
+	<true/>
+	<key>StandardErrorPath</key>
+	<string>/Users/owner/dev/turtle-hares/work/dot-neutrino2/svg-adapter.log</string>
+	<key>StandardOutPath</key>
+	<string>/Users/owner/dev/turtle-hares/work/dot-neutrino2/svg-adapter.log</string>
+	<key>WorkingDirectory</key>
+	<string>/Users/owner/dev/turtle-hares/work/dot-neutrino2</string>
+</dict>
+</plist>

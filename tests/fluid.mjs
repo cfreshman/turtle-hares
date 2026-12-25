@@ -1,0 +1,16 @@
+import assert from 'node:assert/strict'
+import {fluid} from '../messages/site/public/ripple.mjs'
+const w=96,h=194,f=fluid(w,h)
+f.splat(60,170,9,-3,-9,.25,3)
+const before=f.divergence()
+f.project()
+assert(f.divergence()<before*.6)
+assert(f.pressure.some(value=>value!==0))
+const center=()=>f.a.reduce((sum,value,i)=>sum+value*Math.floor(i/w),0)/f.a.reduce((sum,v)=>sum+v,0)
+const start=center()
+for(let i=0;i<10;i++)f.advance(.8)
+assert(center()<start-5)
+for(let i=0;i<45;i++)f.advance(.6)
+for(const field of [f.u,f.v,f.pressure,f.a,f.b])assert(field.every(Number.isFinite))
+assert(f.a.every((v,i)=>v>=0&&f.b[i]>=0))
+console.log('PASS pressure projection reduces divergence, flow transports pigment and remains stable')

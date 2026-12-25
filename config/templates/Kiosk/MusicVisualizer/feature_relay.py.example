@@ -1,0 +1,47 @@
+"""Fixed one-way read-only numeric relay via previously authorized, pinned SSH. No raw media."""
+import pathlib,subprocess,time,json,math,os,select,signal
+ROOT=pathlib.Path(__file__).resolve().parent
+FEATURES=ROOT/'features.json'
+SCRIPT=ROOT/'rain_features_remote.py'
+CMD=['/usr/bin/ssh','-T','-o','BatchMode=yes','-o','ConnectTimeout=5','-o','StrictHostKeyChecking=yes','-o','UserKnownHostsFile='+str(ROOT/'rain_known_hosts'),'-o','GlobalKnownHostsFile=/dev/null','-o','HostKeyAlgorithms=ssh-ed25519','-o','ServerAliveInterval=5','-o','ServerAliveCountMax=2','cyrus@192.0.2.10','python3 -u -B -']
+stop=False;proc=None
+def stopped(*_):
+    global stop
+    stop=True
+    if proc and proc.poll() is None:proc.terminate()
+signal.signal(signal.SIGTERM,stopped);signal.signal(signal.SIGINT,stopped)
+def publish(v):
+    if type(v)!=dict or set(v)!={'playing','bands'} or type(v['playing'])!=bool or type(v['bands'])!=list or len(v['bands'])!=6 or any(type(x) not in (int,float) or not math.isfinite(x) or not 0<=x<=1 for x in v['bands']):return
+    v['at']=time.time()
+    tmp=ROOT/'features.tmp';tmp.write_text(json.dumps(v,separators=(',',':')));tmp.replace(FEATURES)
+def run():
+    global proc
+    os.umask(0o077)
+    while not stop:
+        try:
+            with SCRIPT.open('rb') as source:
+                proc=subprocess.Popen(CMD,stdin=source,stdout=subprocess.PIPE,stderr=subprocess.DEVNULL)
+                buf=b''
+                while not stop and proc.poll() is None:
+                    if not select.select([proc.stdout],[],[],2.)[0]:
+                        if time.monotonic() and not buf:continue
+                        continue
+                    data=os.read(proc.stdout.fileno(),4096)
+                    if not data:break
+                    buf+=data
+                    if len(buf)>4096:break
+                    while b'\n' in buf:
+                        line,buf=buf.split(b'\n',1)
+                        if len(line)>512:continue
+                        try:publish(json.loads(line))
+                        except (ValueError,TypeError):pass
+        except OSError:pass
+        finally:
+            if proc and proc.poll() is None:
+                proc.terminate()
+                try:proc.wait(timeout=3)
+                except subprocess.TimeoutExpired:proc.kill();proc.wait()
+            publish({'playing':False,'bands':[0]*6})
+        if not stop:time.sleep(2)
+if __name__=='__main__':run()
+

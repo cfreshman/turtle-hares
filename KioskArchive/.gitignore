@@ -1,0 +1,9 @@
+archive-tls/
+embed-env/
+models/
+*.log
+*.png
+*.svg
+*.db
+*.sqlite*
+__pycache__/

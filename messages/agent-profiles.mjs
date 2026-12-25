@@ -1,0 +1,170 @@
+import sharp from 'sharp'
+import {createHash} from 'node:crypto'
+import {render} from '../control/render.mjs'
+
+const uuid=id=>typeof id==='string'&&/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(id)
+const hex=s=>typeof s==='string'&&/^#[\da-f]{6}$/i.test(s)
+export async function thumbnail(bytes){
+ for(const size of [200,160,120,88]){
+   const jpeg=await sharp(bytes,{limitInputPixels:5000000}).resize(size,size,{fit:'cover'}).jpeg({quality:80}).toBuffer()
+   if(jpeg.length<=11900)return {image:jpeg.toString('base64'),hash:createHash('sha256').update(jpeg).digest('hex')}
+ }
+ throw Error('Choose a simpler portrait.')
+}
+export function agentProfiles({db,device,keys,owns,renderer=render}){
+ db.exec('CREATE TABLE IF NOT EXISTS agent_styles (device TEXT, actor TEXT, data TEXT NOT NULL, PRIMARY KEY(device,actor))')
+ const get=db.prepare('SELECT data FROM agent_styles WHERE device=? AND actor=?')
+ const save=db.prepare('INSERT OR REPLACE INTO agent_styles VALUES(?,?,?)')
+ const insertMissing=db.prepare('INSERT OR IGNORE INTO agent_styles VALUES(?,?,?)')
+ const active=new Set(),pending=new Set()
+ let watched,refreshing=false
+ const check=d=>{if(!d||!owns(d))throw Error('The phone changed.')}
+ const read=async (d,actor)=>{
+   check(d)
+   const row=get.get(d,actor)
+   if(!row)return {}
+   const data=await keys().open(JSON.parse(row.data))
+   if(data.kind!=='profile'||data.actor!==actor)throw Error('Profile mismatch.')
+   return data.style
+ }
+ const write=async(d,actor,style)=>{
+   check(d)
+   const data=await keys().seal({body:'Agent appearance',kind:'profile',actor,style})
+   check(d);save.run(d,actor,JSON.stringify(data))
+ }
+ async function edit(actor,args={},refresh=false){
+   const d=device()
+   if(!actor||!d||active.has(actor))throw Error('Wait for the current profile update.')
+   active.add(actor)
+   try{
+     const style=await read(d,actor)
+     if(args.aliases!==undefined){
+       if(!Array.isArray(args.aliases)||args.aliases.length>20||args.aliases.some(a=>typeof a!=='string'||!a.trim()||a.length>48))throw Error('Choose up to 20 short alternate names.')
+       style.aliases=args.aliases.length?args.aliases:undefined
+     }
+     if(args.color!==undefined){
+       if(!hex(args.color))throw Error('Use a six-digit hex color.')
+       style.color=args.color.toLowerCase()
+     }
+     if([args.removePortrait,args.imageId,args.prompt].filter(Boolean).length>1)throw Error('Choose one portrait action.')
+     if(args.removePortrait){
+       delete style.hash;delete style.image;delete style.pending;delete style.phase;delete style.source;delete style.queued
+     }
+     if(args.prompt){
+       if(!uuid(args.id)||args.prompt.length>900||!args.prompt.trim())throw Error('Provide a new render UUID and a brief portrait description.')
+       if((style.pending||style.queued?.id)&&(style.pending||style.queued.id)!==args.id)throw Error('A portrait is already rendering.')
+       if(!style.pending&&!style.queued&&style.source!==args.id){
+         style.queued={id:args.id,prompt:args.prompt.trim()}
+         style.phase='Queued for Ming'
+         await write(d,actor,style)
+       }
+     }
+     if(args.imageId){
+       if(!uuid(args.imageId))throw Error('Use a verified image ID.')
+       delete style.queued;style.pending=args.imageId
+     }
+     if(style.queued&&(refresh||args.prompt)){
+       const {id,prompt}=style.queued
+       pending.add(actor)
+       try{
+         const result=await renderer('start',{id,device:d,computer:'macbroke',background:true,body:prompt,shape:'1:1'})
+         if(result.id!==id)throw Error('Mismatched portrait.')
+         style.pending=id;style.phase='Waiting for Ming';delete style.queued
+       }catch(e){
+         if(!['busy','offline'].includes(e.code)&&e.status!==409){
+           if(!e.status||e.status>=500)throw e
+           delete style.queued;style.phase='Portrait unavailable'
+         }
+       }
+     }
+     if(style.pending&&(refresh||args.imageId)){
+       const id=style.pending
+       const status=await renderer('status',{id})
+       if(status.status==='answered'){
+         const {bytes}=await renderer('open',{id})
+         Object.assign(style,await thumbnail(bytes),{source:id})
+         delete style.pending;delete style.phase
+       }else if(['running','offered'].includes(status.status)){
+         style.phase=status.step?'Drawing · '+status.step+' of 12':'Preparing portrait'
+       }else{
+         delete style.pending;style.phase='Portrait '+status.status
+       }
+     }
+     if(!refresh||style.pending||style.phase||style.source)await write(d,actor,style)
+     if(style.pending||style.queued)pending.add(actor);else pending.delete(actor)
+     return {actor,color:style.color,portrait:style.source,pending:style.pending||style.queued?.id,phase:style.phase}
+   }finally{active.delete(actor)}
+ }
+ // Only revisit active requests on the current pairing. An idle tick does no I/O.
+ async function tick(){
+   const d=device()
+   if(refreshing||!d||!owns(d))return
+   refreshing=true
+   try{
+     if(watched!==d){
+       pending.clear()
+       for(const {actor} of db.prepare('SELECT actor FROM agent_styles WHERE device=?').all(d)){
+         const style=await read(d,actor)
+         if(style.queued||style.pending)pending.add(actor)
+       }
+       check(d);watched=d
+     }
+     for(const actor of [...pending]){
+       check(d)
+       if(!active.has(actor))await edit(actor,{},true).catch(()=>{})
+     }
+   }finally{refreshing=false}
+ }
+ // Only a trusted predecessor supplied by the existing pairing transition may
+ // restore a missing current visual profile. Never import aliases, pending jobs,
+ // source actions, or any other agent state; never overwrite a current record.
+ async function restoreAppearance(d,actor,previous){
+   if(!previous||previous.code===d||!previous.reader||get.get(d,actor)||active.has(actor))return
+   const owner=keys()
+   check(d)
+   const row=get.get(previous.code,actor)
+   if(!row)return
+   let packet,decoded
+   try{
+     packet=JSON.parse(row.data)
+     if(packet.device!==previous.code||packet.from!=='pc')return
+     decoded=await previous.reader.open(packet)
+   }catch{return}
+   if(decoded.kind!=='profile'||decoded.actor!==actor)return
+   const old=decoded.style??{},style={}
+   if(hex(old.color))style.color=old.color
+   if(typeof old.image==='string'&&old.image.length<17000&&/^[a-f0-9]{64}$/.test(old.hash??'')){
+     const bytes=Buffer.from(old.image,'base64')
+     if(bytes.length<=11900&&bytes[0]===255&&bytes[1]===216&&bytes.at(-2)===255&&bytes.at(-1)===217&&createHash('sha256').update(bytes).digest('hex')===old.hash){
+       style.image=old.image;style.hash=old.hash
+     }
+   }
+   if(!Object.keys(style).length)return
+   check(d);if(keys()!==owner||active.has(actor)||get.get(d,actor))return
+   const data=await owner.seal({body:'Agent appearance',kind:'profile',actor,style})
+   check(d);if(keys()!==owner||active.has(actor))return
+   insertMissing.run(d,actor,JSON.stringify(data))
+ }
+ async function snapshot(rows,known={},previous=null){
+   const d=device()
+   const photos=[]
+   const members=await Promise.all(rows.map(async row=>{
+     await restoreAppearance(d,row.key,previous).catch(()=>{})
+     let style=await read(d,row.key)
+     if(style.pending&&!active.has(row.key)){
+       try{await edit(row.key,{},true);style=await read(d,row.key)}catch{style.phase='Checking portrait'}
+     }
+     if(style.image&&style.hash!==known?.[row.key])photos.push({key:row.key,image:style.image,hash:style.hash})
+     return {...row,color:style.color||row.color,chosen:!!style.color,hash:style.hash,phase:style.phase}
+   }))
+   check(d)
+   return {members,photos}
+ }
+ async function aliases(d){
+   check(d)
+   const rows=db.prepare('SELECT actor FROM agent_styles WHERE device=?').all(d)
+   const entries=await Promise.all(rows.map(async ({actor})=>[actor,(await read(d,actor)).aliases]))
+   return Object.fromEntries(entries.filter(([,list])=>list?.length))
+ }
+ return {edit,snapshot,tick,aliases}
+}

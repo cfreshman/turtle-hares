@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex,nofollow">
+<title>Connect a worker · turtle-hares</title>
+<link rel="icon" href="/icon-40.png">
+<link rel="stylesheet" href="/connect.css">
+<script type="module" src="/connect.mjs"></script>
+</head>
+<body><main>
+<header><img src="/icon-40.png" width="38" height="38" alt="">turtle-hares</header>
+<h1>Connect a worker</h1>
+<p>Keep one Codex conversation running on this Mac for messages and tasks. Leave Terminal open. Press <kbd>Control</kbd> + <kbd>C</kbd> to disconnect.</p>
+<div class="tabs" role="group" aria-label="Setup">
+<button id="returning" aria-pressed="true">Already linked</button>
+<button id="new" aria-pressed="false">First time</button>
+</div>
+<section id="pairing" hidden>
+<h2>Link the board</h2>
+<p>Install <a rel="noreferrer" href="https://nodejs.org/en/download">Node.js</a> 22 or later if needed. On your phone open <b>Tasks → Computers</b>, name this Mac and request a code. The code works once and expires in ten minutes.</p>
+<p>Paste the pairing command into Terminal. Enter the code only at the hidden prompt.</p>
+<button class="copy" data-copy="pair"><svg aria-hidden="true"><use href="/icons.svg#copy"/></svg>Copy pairing command</button>
+<details><summary>Show command</summary><pre><code id="pair"></code></pre></details>
+</section>
+<section id="start">
+<h2>Start worker</h2>
+<p id="reuse">If a previous receiver is running, stop it with <kbd>Control</kbd> + <kbd>C</kbd> first. Your board stays paired.</p>
+<label for="runtime">Choose how this computer works</label>
+<select id="runtime">
+<option value="codex">Codex · ChatGPT account</option>
+<option value="codex-local">Codex · local Ollama model</option>
+<option value="local">Local model · Ollama or llama.cpp</option>
+</select>
+<p id="description"></p>
+<fieldset id="access">
+ <legend>Codex permissions on this Mac</legend>
+ <label><input type="radio" name="access" value="workspace" checked>Project workspace</label>
+ <label><input type="radio" name="access" id="full" value="full">Full access</label>
+ <p id="accessNote"></p>
+</fieldset>
+<label class="choose" id="pickRow"><input type="checkbox" id="pick">Change the saved worker chat</label>
+<p>Copy this command into Terminal on the Mac. It downloads the <a href="/turtle-hares-worker.mjs" download="turtle-hares-worker.mjs">receiver</a>, checks its SHA-256 digest and starts it in the foreground.</p>
+<button class="copy" data-copy="startCommand"><svg aria-hidden="true"><use href="/icons.svg#copy"/></svg>Copy start command</button>
+<details id="startDetails"><summary>Show command</summary><pre><code id="startCommand"></code></pre></details>
+<div id="feedback" role="status"></div>
+<aside id="chatHint"><strong>Use your worker chat</strong><p>An existing selection resumes automatically. On first use, type the number of the existing Codex chat where you gave the worker its role. Or type <b>N</b> for a new chat. </p>
+<p>Use a dedicated worker chat. While assigned work, an approved Codex session can read your shared turtle-hares Chat, check progress, and work with tasks. Local models receive the material for their assignment. The Mac keeps its Codex conversation list and thread IDs.</p></aside>
+<p>When Terminal says <b>Connected</b>, check <b>Tasks → Computers</b> on your phone. You can close this page. Keep Terminal running. Signed receiver updates apply between tasks and preserve the selected chat. Run the command again after a computer restart.</p>
+</section>
+<section>
+<h2>What access does it have?</h2>
+<p>Only the paired desktop can offer work. Each assignment needs a free task and a verified claim. Your computer reports its operating system, architecture, RAM, Codex version and available local models to the desktop. The desktop receives the answer. Other linked computers can see the task status.</p>
+<p>The desktop can address individual installed local models and the Codex models available to your account. Direct local messages stay on the chosen runtime. The receiver never substitutes a cloud model. The selected access level comes from the command you start here.</p>
+<p>Supported Computer Use permission prompts appear in <b>Cards</b> on your paired phone. Check the computer and app before deciding. System permissions remain on the Mac.</p>
+<p>Codex starts in <code>~/dev/turtle-hares</code>. To start in another project, set <code>TURTLE_HARES_WORKSPACE</code> to its absolute path before starting. Additional permission requests appear in Terminal. macOS retains control over protected files and applications. <a href="https://learn.chatgpt.com/docs/computer-use" rel="noreferrer">Graphical Computer Use</a> also needs the desktop integration and local permissions.</p>
+<details><summary>Use the board inside a Codex session</summary>
+<p>The board tools are optional for standalone task delivery. They let a Mac’s own Codex sessions read tasks and make claims directly.</p>
+<button class="copy" data-copy="mcp"><svg aria-hidden="true"><use href="/icons.svg#copy"/></svg>Copy MCP setup</button>
+<pre><code id="mcp"></code></pre>
+<p>After setup, open a new Codex session. Use <code>board_ready</code> to see available tasks. Give each worker a stable <code>TURTLE_HARES_AGENT_ID</code> if its client does not provide a session ID.</p>
+</details>
+<details><summary>Check the local setup</summary>
+<p>Run the diagnostic command on the Mac. It only prints the machine and runtime details in Terminal.</p>
+<pre><code id="inspect"></code></pre>
+</details>
+</section>
+<footer>Remove a computer in <b>Tasks → Computers</b> to revoke access and release its claims. Protect the local credential in <code>~/.config/turtle-hares/board.json</code>.</footer>
+</main></body></html>

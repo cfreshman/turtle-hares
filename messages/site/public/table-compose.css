@@ -1,0 +1,7 @@
+#workBody.tableHost{display:flex;overflow:hidden;min-width:0}
+.tableAttachments{display:flex;align-items:center;flex-wrap:wrap;gap:6px;padding:6px 0;max-width:100%;min-width:0}
+#tableAttachments{padding:6px 12px}
+.tableAttachments[hidden]{display:none!important}
+.tableAttachmentChip,.tableAttachmentLink{display:inline-flex;align-items:center;gap:8px;padding:5px 9px;border:1px solid currentColor;border-radius:8px;font:inherit;font-size:.83rem;max-width:100%;background:transparent;color:inherit}
+.tableAttachmentChip button{min-width:32px;min-height:32px;font:inherit;border:0;background:transparent;color:inherit}
+.tableAttachmentLink{min-height:40px;cursor:pointer}

@@ -1,0 +1,48 @@
+{
+  "id": "turtle-hares-sandbox-demo",
+  "title": "Fix a failing test",
+  "messages": [
+    {
+      "role": "user",
+      "content": "Fix the rounding bug in demo/packing.js. Each box holds up to capacity items and a partial box still counts. Make the smallest possible change to the existing function, preserve validation, and leave tests untouched."
+    },
+    {
+      "role": "assistant",
+      "content": "Rounding bug fixed in demo/packing.js\n\n**Sandbox check passed.**",
+      "model": "llama",
+      "tests": [
+        {
+          "entry": "demo/packing.test.js",
+          "engine": "QuickJS \u00b7 WebAssembly",
+          "ok": false,
+          "code": 1,
+          "output": "boxesNeeded(1, 8) expected 1 but got 0     at anonymous (<input>:8:39)\n    at load (project.js:21:11)\n    at <anonymous> (project.js:24:9)\n    at <eval> (project.js:25:5)\n\n",
+          "ms": 149,
+          "phase": "Before edits"
+        },
+        {
+          "entry": "demo/packing.test.js",
+          "engine": "QuickJS \u00b7 WebAssembly",
+          "ok": true,
+          "code": 0,
+          "output": "9 checks passed, including partial boxes and invalid inputs.\n",
+          "ms": 156,
+          "phase": "After edit 1"
+        }
+      ],
+      "promptTokens": 301,
+      "changes": [
+        {
+          "path": "demo/packing.js",
+          "hash": "3a93df1f543f7a5bfc6d492f246d70fba8f1b5a3db0ad1e1b0a523da1fdb9d56",
+          "action": "edited"
+        }
+      ],
+      "done": true,
+      "tokens": 87,
+      "seconds": 1.0308273000000046,
+      "rate": 131.0098881998175,
+      "limited": false
+    }
+  ]
+}

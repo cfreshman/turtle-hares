@@ -1,0 +1,33 @@
+"""Read-only numeric playback + current LED brightness reader, executed through existing SSH."""
+import json,sys,subprocess,time,math,os
+sys.path.insert(0,'/home/owner/pico-lights')
+from lights import request
+next_meta=0.;playing=False;spectrum=False;last=[0]*6
+def run(args):
+    return subprocess.check_output(args,text=True,stderr=subprocess.DEVNULL,timeout=.8).strip()
+def metadata():
+    try:
+        raw=subprocess.check_output(['/usr/bin/python3','/home/owner/rain-spotify/control.py','status'],text=True,stderr=subprocess.DEVNULL,timeout=3.5)
+        if len(raw)>100000:return False,False
+        status=json.loads(raw)
+        return status.get('state')=='playing',status.get('spectrum') is True
+    except (OSError,ValueError,TypeError,AttributeError,subprocess.SubprocessError):return False,False
+
+try:
+    while True:
+        begin=time.monotonic()
+        if begin>=next_meta:
+            playing,spectrum=metadata();next_meta=begin+1.
+        fresh=False
+        if playing and spectrum:
+            try:
+                r=request('status');v=r.get('brightness')
+                if not r.get('pulse') and type(v)==list and len(v)==6 and all(type(x)==int and 0<=x<=100 for x in v):
+                    last=[x/100 for x in v];fresh=True
+                elif r.get('pulse'):fresh=True # keep last ordinary music features during Jarvis pulse
+            except (OSError,ValueError,TimeoutError):pass
+        if not fresh:last=[0]*6
+        print(json.dumps({'playing':bool(playing and spectrum and fresh),'bands':last},separators=(',',':')),flush=True)
+        time.sleep(max(.01,.20-(time.monotonic()-begin)))
+except (BrokenPipeError,KeyboardInterrupt):pass
+

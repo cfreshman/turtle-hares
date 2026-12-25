@@ -1,0 +1,56 @@
+// Isolated browser fixture. No live relay, model use or actual chat sends.
+import assert from 'node:assert/strict'
+import {createRequire} from 'node:module'
+import {readFileSync,readdirSync,existsSync} from 'node:fs'
+import {join} from 'node:path'
+const require=createRequire(new URL('../work/pwa-browser-check/package.json',import.meta.url))
+const {chromium}=require('playwright-core')
+const state=join(process.env.LOCALAPPDATA,'ms-playwright')
+const exe=readdirSync(state).filter(n=>/^chromium_headless_shell-\d+$/.test(n)).sort().reverse().map(n=>join(state,n,'chrome-headless-shell-win64','chrome-headless-shell.exe')).find(existsSync)
+const source=name=>readFileSync(new URL('../messages/site/public/'+name,import.meta.url),'utf8')
+const inline=s=>'data:text/javascript;base64,'+Buffer.from(s).toString('base64')
+const pane=inline(source('table-pane.mjs').replace("'./table-data.mjs'",JSON.stringify(inline(source('table-data.mjs')))))
+const browser=await chromium.launch({headless:true,executablePath:exe})
+try{
+ const page=await browser.newPage({viewport:{width:393,height:793},isMobile:true,hasTouch:true})
+ const errors=[]
+ page.on('pageerror',e=>errors.push(e.message))
+ await page.route('**/*',r=>r.abort())
+ await page.setContent('<meta name="viewport" content="width=device-width, initial-scale=1"><style>body{margin:0}#host{display:flex;height:570px}'+source('table-pane.css')+'</style><div id="host"></div>')
+ await page.evaluate(async url=>{
+   const {createTablePane}=await import(url)
+   const make=(id,x,y,kind)=>({id,x,y,kind,revision:1,width:100,height:120,z:1,title:id,body:'Full readable content for '+id,author:'fixture'})
+   window.attached=[]
+   window.pane=createTablePane({host:document.getElementById('host'),readSnapshot:async()=>({id:'fixture',items:[make('note',-130,-140,'note'),make('landmark',20,-140,'landmark')]}),loadCamera:async()=>({x:0,y:0,scale:1}),saveCamera:async(t,c)=>{window.saved=c},onAttach:async(item)=>{window.attached.push(item)}})
+   await pane.refresh()
+ },pane)
+ await page.locator('[data-item="note"]').tap()
+ assert(await page.locator('.tableDisplay').isVisible())
+ assert((await page.locator('.tableFullText').textContent()).includes('Full readable content'))
+ await page.getByRole('button',{name:'Attach to chat'}).tap()
+ assert.equal(await page.evaluate(()=>attached[0].kind),'table-item')
+ await page.locator('.tableDisplayActions .tableRound').tap()
+ await page.getByRole('button',{name:'Search table'}).tap()
+ const close=page.getByRole('button',{name:'Close search'})
+ assert.equal(await close.textContent(),'')
+ assert.equal(await close.locator('svg').count(),1)
+ const closeBox=await close.boundingBox();assert(Math.abs(closeBox.width-closeBox.height)<2)
+ await page.getByRole('searchbox',{name:'Search table'}).fill('unmatched fixture')
+ assert.equal(await page.locator('.tableFindCaption').textContent(),'No matching items')
+ await close.tap();assert(await page.locator('.tableViewport').isVisible())
+ await page.getByRole('button',{name:'Search table'}).tap()
+ assert.equal(await page.locator('.tableResult').count(),1)
+ await page.locator('.tableResult').first().tap()
+ await page.getByRole('button',{name:'Return home'}).tap()
+ await page.getByRole('button',{name:'Select region'}).tap()
+ let b=await page.locator('.tableViewport').boundingBox()
+ await page.mouse.move(b.x+38,b.y+150);await page.mouse.down();await page.mouse.move(b.x+310,b.y+350,{steps:8});await page.mouse.up()
+ assert(await page.locator('.tableSelectTray').isVisible())
+ await page.getByRole('button',{name:'Attach selection'}).tap()
+ assert.equal(await page.evaluate(()=>attached[1].kind),'table-region')
+ await page.getByRole('button',{name:'Attach snip'}).tap()
+ await page.waitForFunction(()=>window.attached.length>=3)
+ assert.equal(await page.evaluate(()=>attached[2].blob.type),'image/png')
+ assert.deepEqual(errors,[])
+ console.log('PASS read-only Table view, item reference, landmark search, region selection and image snip')
+}finally{await browser.close()}

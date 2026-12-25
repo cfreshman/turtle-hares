@@ -1,0 +1,12 @@
+# Station | Turtle Hares
+A local read-only visual console for the Windows desktop. The interface serves measured diagnostics, genuine resource trends and recent status changes, weather from the National Weather Service, and the current Kiosk artwork or numeric-feature-driven music visualization. It never exposes chat bodies or dispatch controls.
+
+Canonical source snapshot of the currently running `work/station` prototype. Node 24 and `npm ci` required. Launch `node Station/server.mjs` on Windows from the TH checkout; dedicated Chrome app URL is http://127.0.0.1:18772. Do not start a second copy while that port is in use. Existing authorized local bridges, archive drive, PC pairing and Rain numeric read-only connection must already be configured; missing feeds are marked unavailable. Running prototype entrypoint has not been relocated. The source-level imports and repo-relative asset paths have been adjusted here for the canonical directory.
+
+The particle shaders and adapted visualizer preserve the MIT license (VISUALIZER-LICENSE.txt). Source-only; screenshots, logs, node_modules, credentials, runtime archive and model files are not part of this directory.
+## Voice and audio signal panel
+Station reads the existing local Jarvis phase file and the local, latest-only numeric heartbeat written by the opted-in listener. The heartbeat contains bounded pre-gain RMS, timestamp, recording flag, and wake/end timestamps only; no audio or transcript is collected by Station. The Station server retains at most 180 points / 45 seconds in memory. It never persists or forwards these metrics. Stale samples are labeled, not fabricated. The narrow live heartbeat change is in messages/wake_word.py. The original pre-change source and staged patch remain local work backups.
+
+Talk status is read from the existing authorized timer receipt route. A firing receipt denotes synthesis or playback in progress, not confirmed audible speech. Delivered means completed receipt. No playback or other control is exposed by Station.
+
+Fullscreen geometry: actual 1920x1080, 22px physical equal margins measured on all four edges, common 16 CSS px gutter, four independent right-hand tiles and square ambient display. Opaque black tiles, softly moving ordered-dither backing, no CRT overlay. The exact TV renderer settings and three-second playback-stop grace are retained in Station; TV deployment remains separate.

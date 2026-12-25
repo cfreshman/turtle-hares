@@ -1,0 +1,4 @@
+Solar granulation footage: NSF Daniel K. Inouye Solar Telescope First Movie (Full Field of View)
+Credit: NSO/NSF/AURA; CC BY 4.0
+Official source: https://nso.edu/telescopes/dkist/first-light-full-field-movie/
+Asset: official FHD H.264 image sequence, 1920×1080, 14.881s, video-only verified by ffprobe, no audio track. Not scientific research data.

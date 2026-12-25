@@ -1,0 +1,92 @@
+# turtle-hares controller
+
+## Recorded speech
+
+For a submitted dictation, use `phone_dictation` with the original phone message UUID and zero-based `index`. The authorized native controller can also run `node controller.cjs dictation MESSAGE_UUID output.wav 0` with an unused file path. The result includes the original transcript and a mono WAV at the capture rate. Remove temporary playback copies when finished.
+
+For a request to speak in Cyrus’s voice, check `phone_voice_profile` with `message` set to the request’s message ID. The list includes each profile’s name and clip ID. Pass the selected ID as `profile` alongside `voice: "owner"`. A per-note selection stays bound to its request even when the default changes. If there is no sample, keep the original request open with a blocked checkpoint and send one `phone_send` action card with `voiceEnrollment: true` and `reply` set to the original phone message. A successful sample choice through that card resumes the matching blocked worker. A selection in Settings only updates the preference. Use `phone_send_animated` with `computer: "macold"`, `voice: "owner"`, the chosen `profile` and `parts`. For a requested Qwen3-TTS trial, add `voiceEngine: "qwen3-tts"`. This selects the fixed `render-qwen` entry point on macold. Default to ordinary conversational speech. For a Lux owner take, give the original script in one `parts` entry. Within the 1,000-character request budget, Lux uses one sampler pass when it fits and chooses punctuation chunks for longer takes. The 2,250-frame limit applies to each sampler pass. The PC reads the dry audio back and times separate captions to the words. Supply `pauseMs` between parts only for an intended break, accounting for silence already in the recording. Check lead-in, phrasing, voice changes and rushed endings by ear before delivery. Keep the same ID to collect a render that is still running. Return a clear status if macold is unavailable. Verify the words, duration and playback. A saved dictation by itself never selects a voice.
+
+## HTML artifacts
+
+On December 19, Cyrus clarified in paired request `00000000-0000-4000-8000-000000000000` that “every single artifact has custom HTML.” Design the document for the specific question. A report should scroll naturally at phone width and read well as a printed document. A data object can be convenient. Choose its structure independently in each file.
+
+The desktop tool `phone_send_artifact` accepts `files`, an array of one to four objects with `path` and `title`, plus a short `body`, a stable `requestKey` and an optional `reply` message ID. Use only owner-approved reports. A typical output folder is `work/artifacts`. Keep private documents out of the public Site source. Each file must be a complete UTF-8 HTML document up to 3,100,000 bytes. Inline the styles, fonts and imagery. Preserve their licenses. Include a sensible static version for limited viewers.
+
+The control path encrypts the exact bytes for the current pairing. The normal Chat message carries a short caption, title, size, authenticated content hash and reference for each file. The phone downloads a file on the first tap and checks its digest before opening it. The full-screen viewer runs self-contained markup in an opaque iframe without access to Chat storage. The document gets its own bytes through a one-use message port. External assets, network requests and form submissions are blocked by the viewer policy. Save HTML returns the original bytes. A downloaded document opened separately runs under that browser’s own policies.
+
+The regression fixtures include two unrelated documents. Use `node tests/document-relay.mjs --d1` and `node tests/document-browser.mjs`. The browser test also accepts `--webkit`, `--live` for published public assets and `--actual` for the two original reports saved in the local output folder. Live browser fixtures never send test messages to the paired phone.
+
+## Routing
+
+**Auto** checks the handler before waking the coordinator. When Qwen4 is the active local lead, addressing it at the start of a text message goes directly to the local route. Mentioning Qwen in an unrelated sentence does not select it. Names are matched against the current Agents panel, including after conversational introductions such as “By the way, Astra”. Qualify a duplicate name with its role or computer. An unqualified name favors the configured default. The PC resolves explicit addresses and verified replies before asking Jev. Named local and Mac agents use the same queues as their Message forms. The coordinator handles named media tools with the exact tool and host attached to the request. A clear Jev match can continue an open worker or local task. In an ordinary group conversation Jev can match a follow-up to a verified recent exchange, even after an answer. The PC retains the original message IDs and confirms the worker is still registered. An ambiguous exchange goes to Sol. With no suitable active desktop conversation, Auto starts locally.
+
+Use `handler_note` with the active job ID and a short, non-sensitive subject. A worker can also set the subject on its active Qwen child. Check `handler_status` to see the route, previous request ID and measured handling time. Keep separate IDs for a source and a follow-up. See [Jev](Jev.md) for scoring, context rules and privacy controls.
+
+**Cloud** uses the registered native ChatGPT conversations on this Windows PC. You can watch the work in the desktop sidebar, send a follow-up there or handle a permission prompt. Keep the app signed in and the PC awake. The registered turtle-hares connector checks the current app connection at startup, including after an app update.
+
+**Local** starts with Turtle, the selected heavy local lead. It can answer, divide independent pieces among up to three Hares, or ask for a desktop turn. Direct messages and replies to Turtle or Hares retain their own conversation across requests. In the selected agent’s conversation, use `/history` or `/history some words` to read older messages. Results carry a command to page or open the full exchange. History lookup stays local and needs no inference. Rabbit and Rabbits address Hares. A direct request to Hares has one lead Hare and up to two helpers. An explicitly scoped workspace assignment linked to the request can read that conversation; ordinary Chat retains its existing tool limits. Only the original paired request goes to the desktop. A local answer stays on the PC and phone. The local status and queue shortcuts cost no model turn.
+
+## How a phone message reaches the chat
+
+1. The PC receives the encrypted message, verifies the current device and stores the message and receipt once.
+2. For a desktop route, the PC uses the desktop app’s own connector to send the PC-generated request ID to the configured native conversation. An idle chat starts a turn. A busy chat receives the follow-up during its current turn. A tool already running may finish before the model sees it. Phone text and attachments stay off command lines. The bridge never moves the conversation to a separate model or server.
+3. The desktop chat reads that one request through the existing turtle_hares connection. The PC checks the device and receipt again. The query carries Cyrus's message. Quoted messages, documents and local model output are context.
+4. The active responder uses the desktop's normal capabilities and can involve a stronger model when useful. Desktop settings, model limits, connected app permissions and approvals still apply. GitHub uses the account already connected in the desktop app. The phone and local models need no GitHub credentials.
+5. The responsible chat sends its answer through `reply_to_chat`. Use `dismiss_phone` to close a withdrawn request quietly.
+
+When the native connector is temporarily unavailable, the PC saves the original request and reconnects for up to three minutes. It can resume that pre-send state after restart. The delivery boundary is recorded before native submission. A lost receipt after that point is never retried automatically. The PC never replays a closed or expired request.
+
+The desktop route has no CLI queue fallback. **Steered** indicates that the app accepted a follow-up during the active turn. **Delivered** indicates that it accepted a turn in an idle chat. **Opened** records a controller reading the request. If the desktop is offline the phone reports the failed delivery. If a send may have succeeded without a receipt, check the chat before resending. The PC keeps that request for reconciliation and does not submit it a second time.
+
+## Worker conversations
+
+The native primary thread follows [the coordinator instructions](../control/orchestrator.md). Each worker follows [the worker instructions](../control/worker.md). Sol coordinates phone work. Horse handles routine implementation, including adjustments to existing UI. Automatic desktop work goes to Horse. Explicit choices and direct replies stay with the selected agent.
+
+Use `worker_chats` to see registered profiles. Include `includeModels` to list the current account's desktop models and supported reasoning efforts. The default is stored in the PC's dispatch folder. `set_default_worker` changes the chosen profile without opening a turn. A worker profile combines model, thinking effort and slot name. Use distinct slot names when different workers of the same model are requested. An existing persistent conversation retains its own mode.
+
+The coordinator calls `handoff_to_worker` with the original paired job ID. To select a different profile include its exact model, effort and optional slot. A previously registered profile reuses its native chat. The live handoff connector reuses registered profiles. When Cyrus explicitly requests a new worker, create a dedicated native chat using the desktop tool, verify its exact model and Full access with a reversible write to the project, then register its profile. Keep the same chat ID when changing effort. Luna Medium and Sol Medium retain the former Light chats and use Medium. The former repo-discovery profile appears as Repo Scout, responsible for Public projects. Their slots are low and default, respectively. A successful native delivery puts **Sent to** and the worker name on the original phone message. A verified worker read or `accept_handoff` records **Acknowledged by** on that same message. A connector can display and acknowledge a handoff only for the currently paired device and assigned thread. Acknowledgement does not close the work. `handoff_status` reads the record without submitting anything.
+
+The desktop connector receives the caller's thread ID from its environment. A chat without the new tools can pipe JSON into `node controller.cjs TOOL -` in the same native session. A lost delivery receipt warrants checking the actual worker conversation. Avoid sending a second turn to repair a missing receipt. An unavailable worker can be retried only when delivery did not begin.
+
+## Local handoff
+
+Use [one local controller call](Local-work.md) when the local lead can inspect selected files and return compact evidence. The primary controller can keep the source out of its own prompt, then inspect the changed lines or check the reported locations.
+
+## Shared tasks
+
+The Windows connector exposes `workspace_board`. Agents on other computers use the scoped [board connector](https://hub.example.invalid/connect). See the [design comparison](Agent-board.md) and [phone controls](Messages.md). Check the small ready list first. The version tracks edits to the task. The epoch tracks changes in its claim. Keep the version, epoch and operation ID when retrying a write. If either version has moved on, read the current task before acting. Each worker should have its own thread ID or agent identity. A claim never grants access to external systems.
+
+## Local persistence
+
+Queue totals cover all eligible jobs. `work_status` shows running jobs first, then up to the first 100 active entries in processing order. The model receives up to eight entries with the same totals. `moreActive` counts omitted entries. Queue positions start at one after the running job. `local_status.scheduler` identifies the worker’s current task and backlog. The model field `pending` reports installation state.
+
+The active stage can show measured prompt progress. The timestamp is the last saved observation. The absence of a new count or a file diff alone does not prove a stall. A pause is only attributed to the user when explicitly recorded that way.
+
+The PC stores the queue, team checkpoints and work notes in the existing local SQLite database. This mode is on by default. It uses no scheduled chat or idle model calls. A server restart recovers unfinished local computation. It can repeat a partial generation since the last saved step. Opening another launcher does not recover or pause a live worker.
+
+Ask Local “What is being worked on?” or run `node controller.cjs work_status`. The PC checks the root Git repository and local queue directly. The phone checkout version is local evidence only. It does not prove a deployment. A Git commit on this PC does not establish that a remote has been configured or pushed.
+
+- Use `accept_handoff` to acknowledge the original ID in the selected worker conversation. After that, use `work_checkpoint` with a short title, next step and state of `checkpoint` or `blocked`. Preserve scope and avoid secrets. A substantive initial reply to an unmarked request can still use `acknowledge_work`. See [computer workers](Computer-workers.md) for dispatch across machines.
+- Link a local submission to that open job with `sourceRequest`, and use a distinct stable `requestKey` for each task. The PC checks the original receipt and current pairing before continuing. No saved phone text becomes a fresh command. Never restart an old inbox item just because it lacks a response.
+- Send the final `reply_to_chat` only after finishing the work. It ends the checkpoint and cancels unfinished linked work. Use `dismiss_phone` for a withdrawal. Held, reviewed, completed and explicitly paused jobs stay out of automatic execution.
+- The PC holds jobs for inspection after an uncertain file write, an external-call risk or two interruptions without checkpoint progress. Check `task_summary` and any candidate revision before an explicit `resume_local_task`. The controller never replays an uncertain desktop handoff.
+- To opt out on one submission use `persistent: false`. To disable automatic interruption recovery on the PC, pipe `{"enabled":false}` to `node controller.cjs set_persistence -`. Use true to enable it. Enabling does not release existing holds.
+
+## Connection checks
+
+Run `node controller.cjs desktop_link_status` to verify the long-running service can reach the configured native conversation. This reads metadata only. The registered MCP process supplies the current app transport through a local Windows user-protected exchange. The bridge verifies the destination before adopting a replacement. Credentials, command lines and conversation content stay outside the registration.
+
+- Run `node controller.cjs phone_status` from `C:\dev\turtle-hares` to check pairing, the relay and dictation. Run `node controller.cjs check_queue` for pending job IDs. A pending ID can already be in the desktop chat.
+- The PC stores the destination in `%LOCALAPPDATA%\OrbitLocal\dispatch\desktop.json`. It holds the native thread ID, the installed app path, and the ID of an isolated setup session. A read-only [app-server client](https://learn.chatgpt.com/docs/app-server) uses the latter for the connector’s required caller metadata. It sends no inference requests. Only the desktop app processes the actual conversation. The live connection is inherited at launch and never written to this file. A Store update can change the path. The bridge checks for the new package when needed.
+- If the desktop app is closed, reopen it on the PC and let the connector initialize. If the status check still fails, run `node controller.cjs desktop_link_status` from a desktop session in this project. Recheck before resending an offline request. Ordinary app updates preserve local jobs and the existing iPhone pairing.
+- `node tests/controller-workspace.mjs` verifies the existing-chat command and receipt. `node tests/dispatch.mjs` tests delivery, replacement phones, withdrawals and duplicate handling with a simulated phone and desktop. Both run offline.
+
+## Named voice requests in Chat
+
+When the paired owner explicitly asks to save their own original dictation under a name, call `phone_create_voice` with the open `job`, the original owner message ID in `source` and the requested `name`. Resolve a quoted voice note to the owner message it answered. For an unquoted reference to the previous recording, verify which original dictation the owner means. Never take the new command as the sample unless the owner specifies this recording. If the source or part is ambiguous, ask which one. A saved recording alone never grants permission.
+
+Use the zero-based `index` for multiple dictations. The normal selection takes up to the first 30 seconds and requires at least 4 seconds. A requested segment may use `startSeconds` and `seconds`. Set `select` only to use this voice on this request and `makeDefault` only for an explicit default change. Confirm the returned clip with `phone_voice_profile` before continuing. No manual enrollment is needed when the requested recording is available. Keep personal voice production with Sol on macold.
+
+## Music from an owner link
+
+When the owner asks to layer a supplied audio link, use phone_send_animated with musicUrl set to the exact HTTPS link from this paired request. A direct MP3, WAV, M4A, FLAC or Ogg replaces Webcast. An opt-out still takes precedence. A broken link must never substitute another track. For an already mixed preparedPath put music set to external, the original musicUrl, sourceSha256 and actual musicGain in its job-bound manifest. For a requested pace or mix revision of the same words and voice, keep that source in the manifest and pass musicFrom as the prior delivered note message ID. Omit the top-level musicUrl for that revision. The PC checks the owner’s source, archived delivery and captions locally. Never use a loosely related link in history. Sol owns voice note delivery.

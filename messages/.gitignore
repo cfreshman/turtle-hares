@@ -1,0 +1,7 @@
+desktop.json
+node_modules/
+node-*
+*.sqlite*
+*.bin
+vapid.json
+.secrets/

@@ -1,0 +1,1 @@
+{"name":"turtle-hares-voice-notes","private":true,"type":"module","scripts":{"export":"node export.mjs"},"dependencies":{"@napi-rs/canvas":"1.2.1"}}

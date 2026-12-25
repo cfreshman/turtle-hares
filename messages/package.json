@@ -1,0 +1,19 @@
+{
+  "name": "turtle-hares-messages",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=24.0"
+  },
+  "scripts": {
+    "start": "node ../server.mjs --start",
+    "test": "node ../tests/dictation.mjs",
+    "assets": "node assets.cjs"
+  },
+  "dependencies": {
+    "sharp": "0.35.6",
+    "sherpa-onnx-node": "2.0.4",
+    "web-push": "4.0.0"
+  }
+}

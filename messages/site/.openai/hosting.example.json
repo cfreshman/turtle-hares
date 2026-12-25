@@ -1,0 +1,5 @@
+{
+  "d1": "<optional-legacy-site-db-id>",
+  "r2": "<optional-legacy-site-bucket-id>",
+  "project_id": "<optional-legacy-site-project-id>"
+}

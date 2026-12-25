@@ -1,0 +1,449 @@
+import {join,resolve,isAbsolute} from 'node:path'
+import {fileURLToPath,pathToFileURL} from 'node:url'
+import {access,readFile,stat} from 'node:fs/promises'
+import {randomUUID} from 'node:crypto'
+import {piPublicCatalog,piConversationIdentity} from './pi-model-profiles.mjs'
+import {piConversationTurn,disposePiSession} from './pi-conversation-turn.mjs'
+import {openDurablePilot,durableUsage} from './pi-durable-pilot.mjs'
+import {safePiFailure,classifyPiFailure} from '../control/chat-diagnostics.mjs'
+import {recordPiUsage} from '../control/settings-health.mjs'
+import {sealPiTranscript,openPiTranscript} from './pi-native-storage.mjs'
+
+const uuid=id=>typeof id==='string'&&/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(id)
+const stopRequest=text=>/^(?:please\s+)?(?:stop|cancel)(?:\s+(?:now|this|that|it|working|what you(?:'re| are) doing))?[!.\s]*$/i.test(text.trim())
+const promptFor=job=>'turtle-hares phone wake '+job.id+'. Use read_local_task for this exact job, follow the worker and handoff guidance, and finish with reply_to_chat. The current paired request is:\n\n'+job.query
+const projectRoot=fileURLToPath(new URL('..',import.meta.url))
+// Named profiles and workspaces are owner-edited on this computer; the phone cannot provision them.
+const ownerProfilesPath=new URL('./pi-agent-profiles.json',import.meta.url)
+export function piRuntimeModulePaths(){
+ const packagePath='@earendil-works/pi-coding-agent/dist/index.js'
+ return [join(projectRoot,'messages','node_modules',packagePath),join(projectRoot,'work','puli-pi-sdk-check','node_modules',packagePath)]
+}
+async function openPiModule(){
+ for(const path of piRuntimeModulePaths()){
+   try{await access(path)}catch{continue}
+   return import(pathToFileURL(path).href)
+ }
+ throw Error('Pi is not installed on this computer.')
+}
+export async function openPiRuntime(){
+ const pi=await openPiModule()
+ return pi.ModelRuntime.create({allowModelNetwork:true,refreshOnCreate:false})
+}
+export async function openPiAgentRuntime(){
+ const pi=await openPiModule()
+ const runtime=await pi.ModelRuntime.create({allowModelNetwork:true,refreshOnCreate:false})
+ return {pi,runtime}
+}
+
+export async function readOwnerProfiles(){
+ const profiles=JSON.parse(await readFile(ownerProfilesPath,'utf8'))
+ if(!Array.isArray(profiles))throw Error('Invalid owner API agent configuration.')
+ return profiles.map(profile=>{
+   if(!uuid(profile?.id)||typeof profile.name!=='string'||!profile.name.trim()||profile.name.length>96||
+      profile.provider!=='openrouter'||typeof profile.model!=='string'||!profile.model.trim())
+     throw Error('Invalid owner API agent configuration.')
+   const inputs=Array.isArray(profile.inputs)?[...new Set(profile.inputs.filter(x=>x==='text'||x==='image'))]:['text']
+   if(!inputs.includes('text')||profile.workspace!==undefined&&(typeof profile.workspace!=='string'||!isAbsolute(profile.workspace)))
+     throw Error('Invalid owner API agent configuration.')
+   return {id:profile.id,name:profile.name.trim(),provider:profile.provider,model:profile.model,
+     inputs,workspace:resolve(profile.workspace||projectRoot),...(profile.runtime==='durable'?{runtime:'durable'}:{}),...(typeof profile.thinking==='string'?{thinking:profile.thinking}:{})}
+ })
+}
+
+// Pi is another worker kind in the existing paired job/handoff system. Its MCP
+// child receives only the locally configured profile UUID; bridge authorization
+// derives the current job and pairing from that identity, never model arguments.
+export function piAgentChat({db,identity,send,readImages,activity,work,loadRuntime=()=>openPiAgentRuntime(),loadProfiles=readOwnerProfiles,loadDurablePilot=openDurablePilot,clock=Date.now}){
+ db.exec('CREATE TABLE IF NOT EXISTS pi_turns (device TEXT NOT NULL, request TEXT NOT NULL, conversation TEXT NOT NULL, seq INTEGER NOT NULL, state TEXT NOT NULL, box TEXT, PRIMARY KEY(device,request));')
+ db.exec('CREATE TABLE IF NOT EXISTS pi_sessions (device TEXT NOT NULL, conversation TEXT NOT NULL, box TEXT NOT NULL, updated INTEGER NOT NULL, PRIMARY KEY(device,conversation));')
+ const turns=db.prepare("SELECT rowid AS cursor,box FROM pi_turns WHERE device=? AND conversation=? AND state='done' AND rowid>? ORDER BY rowid")
+ const reserve=db.prepare("INSERT OR IGNORE INTO pi_turns VALUES(?,?,?,?, 'started', NULL)")
+ const putTurn=db.prepare("UPDATE pi_turns SET state=?,box=? WHERE device=? AND request=? AND state='started'")
+ const reqRow=db.prepare('SELECT state,box FROM pi_turns WHERE device=? AND request=?')
+ db.exec('CREATE TABLE IF NOT EXISTS pi_turn_failures (device TEXT NOT NULL, request TEXT NOT NULL, stage TEXT NOT NULL, status INTEGER, at INTEGER NOT NULL, PRIMARY KEY(device,request));')
+ const failureColumns=new Set(db.prepare('PRAGMA table_info(pi_turn_failures)').all().map(c=>c.name))
+ if(!failureColumns.has('category'))db.exec('ALTER TABLE pi_turn_failures ADD COLUMN category TEXT')
+ if(!failureColumns.has('code'))db.exec('ALTER TABLE pi_turn_failures ADD COLUMN code TEXT')
+ const putFailure=db.prepare('INSERT OR REPLACE INTO pi_turn_failures(device,request,stage,status,at,category,code) VALUES(?,?,?,?,?,?,?)')
+ const getFailure=db.prepare('SELECT stage,status,at,category,code FROM pi_turn_failures WHERE device=? AND request=?')
+ const getTurnState=db.prepare('SELECT state FROM pi_turns WHERE device=? AND request=?')
+ const getNative=db.prepare('SELECT box,updated FROM pi_sessions WHERE device=? AND conversation=?')
+ const lastTranscriptFailure=db.prepare("SELECT max(f.at) AS at FROM pi_turn_failures f JOIN pi_turns t ON t.device=f.device AND t.request=f.request WHERE t.device=? AND t.conversation=? AND f.stage IN ('save-transcript','start-turn','resume-turn')")
+ const putNative=db.prepare('INSERT OR REPLACE INTO pi_sessions VALUES(?,?,?,?)')
+ const active=new Map(),sessions=new Map()
+ let runtimePromise,catalogCache=new Map(),catalogPending=new Map(),stopped=false
+ const current=()=>{const value=identity();if(stopped||!value?.device||!value?.keys)throw Error('No active pairing.');return value}
+ const valid=owner=>!stopped&&identity()?.device===owner.device&&identity()?.keys===owner.keys
+ const ensure=owner=>{if(!valid(owner))throw Error('Pairing changed.')}
+ const lockFor=(owner,id)=>owner.device+'/'+id
+ async function runtime(){
+   if(!runtimePromise)runtimePromise=Promise.resolve().then(loadRuntime).catch(error=>{runtimePromise=null;throw error})
+   return runtimePromise
+ }
+ async function available(owner,provider){
+   ensure(owner)
+   if(provider!=='openrouter')throw Error('API agents use the configured OpenRouter provider.')
+   const cached=catalogCache.get(provider)
+   if(cached&&clock()-cached.at<60000)return cached.models
+   if(!catalogPending.has(provider))catalogPending.set(provider,(async()=>{
+     const loaded=await runtime(),rt=loaded.runtime||loaded
+     await rt.refresh({providers:['openrouter'],allowNetwork:true})
+     const models=await piPublicCatalog(rt,provider)
+     catalogCache.set(provider,{at:clock(),models})
+     return models
+   })().finally(()=>{catalogPending.delete(provider)}))
+   const models=await catalogPending.get(provider)
+   ensure(owner)
+   return models
+ }
+ async function readProfile(owner,id){
+   const profile=(await loadProfiles()).find(item=>item.id===id)||null
+   ensure(owner)
+   return profile
+ }
+ async function rows(){
+   const owner=current(),items=[]
+   for(const p of await loadProfiles()){
+     const busy=active.has(lockFor(owner,p.id))
+     items.push({key:'pi/'+p.id,name:p.name,role:'Worker',host:'PC',provider:p.provider,model:p.model,
+       color:'#92c9f4',acceptsImage:p.inputs?.includes('image')===true,detail:p.model,thinking:p.thinking||'off',status:busy?'Working':'Ready',busy})
+   }
+   ensure(owner);return items
+ }
+ async function progress(owner,profile,request,summary,phase='working'){
+   ensure(owner)
+   if(activity)await activity(summary,request,phase,profile.name,clock(),true,'pi/'+profile.id)
+ }
+ async function finish(profile,job,answer){
+   if(work)return work({op:'controller_reply',id:job.id,answer,caller:profile.id})
+   return send({author:'system',agentKey:'pi/'+profile.id,agentLabel:profile.name,body:answer,reply:job.phone.message},'reply.'+job.id,job.phone.device)
+ }
+ async function dismiss(profile,job){
+   if(work)return work({op:'dismiss_phone',id:job.id,caller:profile.id}).catch(()=>{})
+ }
+ async function legacyHistory(owner,conversation,after=0){
+   const history=[]
+   for(const row of turns.all(owner.device,conversation,after)){
+     const item=await owner.keys.open(JSON.parse(row.box))
+     if(item.kind!=='piTurn')throw Error('Invalid API conversation entry.')
+     history.push({role:'user',content:item.prompt},{role:'assistant',content:item.answer})
+   }
+   return history
+ }
+ async function nativeTranscript(owner,conversation){
+   const row=getNative.get(owner.device,conversation)
+   if(!row)return null
+   const value=await openPiTranscript(owner.keys,JSON.parse(row.box),conversation)
+   if(value.kind!=='piSession'||!Array.isArray(value.entries))throw Error('Invalid Pi session entry.')
+   ensure(owner)
+   // Legacy snapshots lack a verified high-water mark. Keep their old fallback
+   // rule; newer snapshots supplement only completed turns recorded afterwards.
+   if(!Number.isSafeInteger(value.throughRow)||value.throughRow<0){
+     if((lastTranscriptFailure.get(owner.device,conversation)?.at||0)>row.updated)return null
+   }
+   return value
+ }
+ async function saveTranscript(owner,conversation,session,operation){
+   if(!session?.sessionManager)return
+   const entries=[session.sessionManager.getHeader(),...session.sessionManager.getEntries()].filter(Boolean)
+   // The cursor covers only accepted requests that are represented in this
+   // native session, not an incoming request being prepared for a later run.
+   const cursor=db.prepare('SELECT rowid AS cursor FROM pi_turns WHERE device=? AND conversation=? AND request=?')
+   const throughRow=Math.max(0,...operation.jobs.map(({job})=>cursor.get(owner.device,conversation,job.id)?.cursor||0))
+   const box=await sealPiTranscript(owner.keys,{kind:'piSession',body:'Native Pi conversation',entries,throughRow},conversation)
+   ensure(owner)
+   putNative.run(owner.device,conversation,JSON.stringify(box),clock())
+ }
+ async function steer(running,p,supplied,eligible){
+   const owner=running.owner
+   let job=supplied
+   await work({op:'accept_handoff',id:job.id,caller:p.id})
+   job=await work({op:'read',id:job.id,caller:p.id})
+   if(!eligible()||job.pairedRequest===false)throw new DOMException('The paired job closed.','AbortError')
+   const conversation=piConversationIdentity(p),previous=reqRow.get(owner.device,job.id)
+   if(previous?.state==='done'){
+     const entry=await owner.keys.open(JSON.parse(previous.box));await finish(p,job,entry.answer);return 'duplicate'
+   }
+   const lock=lockFor(owner,p.id)
+   let reserved=false
+   // Preparing an incoming photo or receiving a checkpoint can outlive the
+   // earlier run. Do not reserve its job until the actual native admission.
+   // If that run is finished, start an ordinary new turn instead.
+   const next=async()=>{await running.done;ensure(owner);return run(job.id,job,eligible)}
+   try{
+     await running.ready.catch(()=>{})
+     ensure(owner)
+     if(!eligible()||job.pairedRequest===false)throw new DOMException('The paired job closed.','AbortError')
+     if(active.get(lock)!==running||!running.session?.isStreaming)return next()
+     const images=job.phone.photo?await readImages({id:job.phone.message,photo:{count:job.phone.photoCount||1}},owner):[]
+     ensure(owner)
+     const loaded=await runtime(),rt=loaded.runtime||loaded,pi=loaded.pi
+     await work({op:'work_checkpoint',id:job.id,caller:p.id,work:{title:'Pi response',next:'Incorporate the latest steering message and verify the result.'}})
+     if(!eligible())throw new DOMException('The paired job closed.','AbortError')
+     ensure(owner)
+     if(active.get(lock)!==running||!running.session?.isStreaming)return next()
+     if(!reserve.run(owner.device,job.id,conversation,job.phone.seq||0).changes)return 'duplicate'
+     reserved=true
+     running.jobs.push({job})
+     void progress(owner,p,job.phone.message,'Steering the current Pi turn').catch(()=>{})
+     const result=await piConversationTurn(rt,p,{pi,prompt:promptFor(job),images,workspace:p.workspace,session:running.session,signal:running.controller.signal,allowToolReply:true,retainOnError:true})
+     if(!['queued','handled'].includes(result.disposition))throw Error('Pi did not admit the steering message.')
+     return result.disposition
+   }catch(error){
+     running.jobs=running.jobs.filter(item=>item.job.id!==job.id)
+     if(valid(owner)){
+       if(reserved)putTurn.run('failed',null,owner.device,job.id)
+       if(error?.name==='AbortError')await dismiss(p,job)
+       else await finish(p,job,'The steering message could not be added to the current Pi turn.').catch(()=>{})
+     }
+     return 'failed'
+   }
+ }
+ async function steerDurable(running,p,job,eligible){
+   const owner=running.owner;
+   await work({op:'accept_handoff',id:job.id,caller:p.id});
+   job=await work({op:'read',id:job.id,caller:p.id});
+   await running.ready.catch(()=>{});ensure(owner);
+   if(!eligible()||job.pairedRequest===false)throw Error('Current paired request closed.');
+   if(!running.durable||active.get(lockFor(owner,p.id))!==running){await running.done;return run(job.id,job,eligible)}
+   const images=job.phone.photo?await readImages({id:job.phone.message,photo:{count:job.phone.photoCount||1}},owner):[];
+   if(!eligible())throw Error('Current paired request closed.');
+   if(!running.durable||active.get(lockFor(owner,p.id))!==running){await running.done;return run(job.id,job,eligible)}
+   if(!reserve.run(owner.device,job.id,piConversationIdentity(p),job.phone.seq||0).changes)return 'duplicate';
+   running.jobs.push({job});
+   try{
+     await work({op:'work_checkpoint',id:job.id,caller:p.id,work:{title:'Durable response',next:'Incorporate the latest steering message and verify the result.'}})
+     const sub=await running.durable.adapter.submit(job,{prompt:promptFor(job),images,steer:true});running.steering.push({job,sub});return 'queued'
+   }
+   catch(error){
+     running.jobs=running.jobs.filter(x=>x.job.id!==job.id)
+     if(!running.durable||active.get(lockFor(owner,p.id))!==running)return run(job.id,job,eligible)
+     putTurn.run('failed',null,owner.device,job.id);await finish(p,job,'Could not safely steer this Durable request. Please send a new message.').catch(()=>{});return 'failed'
+   }
+ }
+ async function group(operation,parent,answer){
+   const earlier=operation.jobs.filter(item=>item.job.id!==parent.id)
+   if(earlier.length)await work({op:'phone_group_reply',ids:earlier.map(item=>item.job.id),answeredBy:parent.id})
+   for(const item of earlier){
+     const entry=await parent.keys.seal({kind:'piTurn',body:'API conversation',prompt:item.job.query,answer})
+     putTurn.run('done',JSON.stringify(entry),parent.device,item.job.id)
+   }
+ }
+ async function run(id,supplied,eligible=()=>true){
+   const owner=current()
+   let job=supplied||await work({op:'read',id})
+   const worker=job.desktop?.worker
+   if(!job.phone||!uuid(job.id)||worker?.kind!=='pi'||!uuid(worker.threadId)||job.phone.device!==owner.device)throw Error('Invalid Pi job.')
+   const p=await readProfile(owner,worker.threadId)
+   if(!p||worker.model!==p.model||!supplied&&job.phone.agentKey!=='pi/'+p.id)throw Error('That API agent no longer exists.')
+   const lock=lockFor(owner,p.id),running=active.get(lock)
+   if(running){
+     if(stopRequest(job.query)){
+       running.stopping=true;running.controller.abort();await running.done
+       await finish(p,job,'Stopped.')
+     }else if(p.runtime==='durable')return steerDurable(running,p,job,eligible);else return steer(running,p,job,eligible)
+     return
+   }
+   const previous=reqRow.get(owner.device,job.id)
+   if(previous?.state==='done'){
+     const entry=await owner.keys.open(JSON.parse(previous.box))
+     if(job.stage!=='Work in progress')await finish(p,job,entry.answer)
+     return
+   }
+   const conversation=piConversationIdentity(p),seq=job.phone.seq||0
+   const newlyReserved=!!reserve.run(owner.device,job.id,conversation,seq).changes;
+   if(!newlyReserved&&(p.runtime!=='durable'||previous?.state!=='started')){
+     await finish(p,job,'The previous request was interrupted; send a new message if you want to retry.');return
+   }
+   const controller=new AbortController(),operation={controller,stopping:false,session:null,sessionKey:null,job,jobs:[{job}],owner}
+   operation.ready=new Promise((resolve,reject)=>{operation.resolveReady=resolve;operation.rejectReady=reject})
+   operation.ready.catch(()=>{})
+   active.set(lock,operation)
+   operation.done=(async()=>{
+     let stage='handoff'
+     try{
+       await work({op:'accept_handoff',id:job.id,caller:p.id})
+       job=await work({op:'read',id:job.id,caller:p.id})
+       if(!eligible()||job.pairedRequest===false)throw new DOMException('The paired job closed.','AbortError')
+       stage='workspace'
+       const info=await stat(p.workspace)
+       if(!info.isDirectory())throw Error('The configured workspace is unavailable.')
+       stage='restore-session'
+       const key=lock+'/'+conversation+'/'+p.workspace
+       operation.sessionKey=key
+       operation.session=sessions.get(key)||null
+       // A live native Pi session already contains its own history and
+       // compaction. Avoid decrypting the entire saved transcript on every turn.
+       const native=operation.session?null:await nativeTranscript(owner,conversation)
+       const after=native&&Number.isSafeInteger(native.throughRow)?native.throughRow:null
+       const [restored,loaded]=await Promise.all([operation.session||native&&after===null?[]:legacyHistory(owner,conversation,after??0),runtime()])
+       const rt=loaded.runtime||loaded,pi=loaded.pi
+       stage='provider-availability'
+       await available(owner,p.provider)
+       ensure(owner)
+       stage='read-attachments'
+       const images=job.phone.photo?await readImages({id:job.phone.message,photo:{count:job.phone.photoCount||1}},owner):[]
+       ensure(owner)
+       await progress(owner,p,job.phone.message,'Thinking').catch(()=>{})
+       const prompt=promptFor(job)
+       stage=operation.session?'resume-turn':'start-turn'
+       let result;
+       if(p.runtime==='durable'){
+         const lookupJob=async id=>work({op:'read',id,caller:p.id}).catch(()=>null);
+         const authorized=async candidate=>{
+           if(!valid(owner)||controller.signal.aborted||!eligible())return false;
+           const latest=await lookupJob(candidate.id);
+           return latest?.pairedRequest===true&&latest.phone?.device===owner.device&&latest.desktop?.worker?.threadId===p.id&&latest.desktop.worker.model===p.model;
+         };
+         operation.steering=[];
+         const pilot=await loadDurablePilot({pi,runtime:rt,profile:p,db,owner,conversation,native,history:restored,newRequestId:newlyReserved?job.id:undefined,operation,isCurrent:()=>valid(owner),lookupJob,eligible:authorized,signal:controller.signal});
+         if(pilot.recovered){operation.resolveReady(null);result=pilot.recovered}
+         else{
+           operation.durable=pilot;
+           const abort=()=>{void pilot.adapter.abort().catch(()=>{})};
+           controller.signal.addEventListener('abort',abort,{once:true});
+           try{
+             controller.signal.throwIfAborted();
+             const beforeUsage=await pilot.adapter.usage().catch(()=>null);
+             const submission=await pilot.adapter.submit(job,{prompt,images});operation.resolveReady(pilot);
+             const settled=await pilot.adapter.wait(job,submission);
+             for(const item of operation.steering)await pilot.adapter.wait(item.job,item.sub);
+             const afterUsage=await pilot.adapter.usage().catch(()=>null);
+             result={answer:settled.answer,usage:beforeUsage&&afterUsage?durableUsage(beforeUsage,afterUsage,p):undefined};
+           }finally{controller.signal.removeEventListener('abort',abort);await pilot.close();operation.durable=null}
+         }
+       }else result=await piConversationTurn(rt,p,{pi,history:restored,transcript:native,prompt,images,workspace:p.workspace,session:operation.session,signal:controller.signal,allowToolReply:true,retainOnError:true,
+         onSession:session=>{operation.session=session;sessions.set(key,session);operation.resolveReady(session)},
+         onProgress:(summary,phase)=>{if(valid(owner)&&!controller.signal.aborted)void progress(owner,p,operation.jobs.at(-1).job.phone.message,summary,phase).catch(()=>{})}})
+       ensure(owner)
+       stage='save-and-deliver'
+       const delivery=operation.jobs.at(-1).job
+       // Numeric provider estimates only; telemetry never blocks a real reply.
+       try{recordPiUsage(db,{device:owner.device,request:delivery.id,agent:p.name,usage:result.usage,at:clock()})}catch{}
+       const reads=await Promise.all(operation.jobs.map(item=>work({op:'read',id:item.job.id,caller:p.id})))
+       const latest=reads.findLast(item=>item.status==='answered'&&typeof item.answer==='string')||reads.at(-1)
+       const completed=latest.status==='answered'&&typeof latest.answer==='string'
+       const answer=completed?latest.answer:result.answer||(latest.stage==='Work in progress'?latest.phone?.ack?.body:undefined)
+       if(typeof answer!=='string'||!answer.trim())throw Error('The Pi turn ended without text or a recorded Chat reply.')
+       const entry=await owner.keys.seal({kind:'piTurn',body:'API conversation',prompt:delivery.query,answer,usage:result.usage})
+       putTurn.run('done',JSON.stringify(entry),owner.device,delivery.id)
+       stage='save-transcript'
+       try{await saveTranscript(owner,conversation,result.session,operation)}catch(error){
+         // A failed local snapshot must not discard an already valid model reply.
+         const failure=classifyPiFailure(error,clock(),{stage})
+         try{putFailure.run(owner.device,job.id,failure.stage,failure.status??null,failure.at??0,failure.category??null,failure.code??null)}catch{}
+         console.error('[pi-turn-failure]',JSON.stringify({request:job.id,profile:p.id,...failure}))
+       }
+       ensure(owner)
+       stage='deliver-reply'
+       if(!completed&&result.answer&&latest.desktop?.worker?.threadId===p.id)await finish(p,delivery,result.answer)
+       await group(operation,{...latest,keys:owner.keys,device:owner.device},answer)
+     }catch(error){
+       operation.rejectReady?.(error)
+       // The cache must never retain a failed or disposed Pi session. Retain the last verified snapshot.
+       if(operation.sessionKey&&sessions.get(operation.sessionKey)===operation.session)sessions.delete(operation.sessionKey)
+       if(operation.session)await disposePiSession(operation.session).catch(()=>{})
+       if(valid(owner)){
+         if(error?.name!=='AbortError'){
+           const status=error?.status??error?.statusCode
+           // Record only normalized diagnostics, even if delivery failed after the turn was saved.
+           const failure=classifyPiFailure(error,clock(),{stage})
+           try{putFailure.run(owner.device,job.id,failure.stage,failure.status??null,failure.at??0,failure.category??null,failure.code??null)}catch{}
+           console.error('[pi-turn-failure]',JSON.stringify({request:job.id,profile:p.id,...failure}))
+         }
+         const aborted=error?.name==='AbortError'
+         const delivery=operation.jobs.at(-1).job
+         const latest=aborted?null:await work({op:'read',id:delivery.id,caller:p.id}).catch(()=>null)
+         if(valid(owner)){
+           // Keep a real reply that was already delivered even when later model bookkeeping failed.
+           let recovered=false
+           if(latest?.status==='answered'&&typeof latest.answer==='string'&&latest.answer.trim()){
+             try{
+               const entry=await owner.keys.seal({kind:'piTurn',body:'API conversation',prompt:job.query,answer:latest.answer})
+               ensure(owner)
+               putTurn.run('done',JSON.stringify(entry),owner.device,delivery.id);recovered=true
+             }catch{}
+           }
+           if(!recovered)putTurn.run('failed',null,owner.device,delivery.id)
+           if(aborted)for(const item of operation.jobs)await dismiss(p,item.job)
+           else if(latest&&latest.status!=='answered'&&latest.stage!=='Work in progress')
+             await finish(p,delivery,'The Pi agent could not complete the request. Check its workspace or try again.').catch(()=>{})
+         }
+       }
+     }finally{
+       active.delete(lock)
+       if(valid(owner))await progress(owner,p,operation.jobs.at(-1).job.phone.message,'',operation.stopping?'withdrawn':'idle').catch(()=>{})
+     }
+   })()
+   return operation.done
+ }
+ async function profile(key){
+   const owner=current(),id=String(key||'').slice(3)
+   if(!uuid(id))return null
+   return readProfile(owner,id)
+ }
+ const recovering=new Set()
+ async function recover(job,eligible){
+   const owner=current(),expected=job.desktop.worker
+   const assigned=await work({op:'read',id:job.id})
+   const worker=assigned?.desktop?.worker
+   if(!valid(owner)||!eligible()||!assigned?.pairedRequest||assigned.phone?.device!==owner.device||assigned.phone.sent||assigned.answer||
+      worker?.kind!=='pi'||worker.state!=='sent'||!worker.sentAt||worker.threadId!==expected.threadId||worker.turnId!==expected.turnId||
+      recovering.has(job.id)||reqRow.get(owner.device,job.id)||getFailure.get(owner.device,job.id))throw Error('The original Pi assignment is no longer eligible for recovery.')
+   recovering.add(job.id)
+   void run(job.id,assigned,eligible).catch(error=>{
+     const failure=classifyPiFailure(error,clock(),{stage:'handoff'})
+     try{putFailure.run(owner.device,job.id,failure.stage,failure.status??null,failure.at??0,failure.category??null,failure.code??null)}catch{}
+   }).finally(()=>recovering.delete(job.id))
+ }
+ async function dispatch(job,eligible,ready,agentKey){
+   const owner=current(),p=await profile(agentKey)
+   if(!p)throw Error('The selected Pi agent is unavailable.')
+   const target={threadId:p.id,turnId:randomUUID(),actor:p.name,model:p.model,thinking:p.thinking||'off',slot:'api',kind:'pi',mode:'delivered'}
+   ready(target)
+   // Let the handoff commit its sent receipt before Pi acknowledges it.
+   setImmediate(async()=>{
+     try{
+       if(!valid(owner)||!eligible())return
+       const assigned=await work({op:'read',id:job.id})
+       const worker=assigned?.desktop?.worker
+       if(!valid(owner)||!eligible()||assigned?.pairedRequest===false||
+          worker?.kind!=='pi'||worker.threadId!==target.threadId||worker.turnId!==target.turnId||worker.state!=='sent')return
+       await run(job.id,assigned,eligible)
+     }catch(error){
+       const failure=classifyPiFailure(error,clock(),{stage:'handoff'})
+       try{putFailure.run(owner.device,job.id,failure.stage,failure.status??null,failure.at??0,failure.category??null,failure.code??null)}catch{}
+     }
+   })
+   return target
+ }
+ function stopNamed(key,text,device){
+   // Existing deterministic stop vocabulary; never create or prompt a session.
+   if(typeof key!=='string'||!key.startsWith('pi/')||typeof text!=='string'||!stopRequest(text.trim()))return false
+   const id=key.slice(3)
+   if(!uuid(id)||stopped||identity()?.device!==device)return false
+   const owner=current(),running=active.get(lockFor(owner,id))
+   if(!running)return false
+   running.stopping=true;running.controller.abort();return true
+ }
+ async function stop(){
+   if(stopped)return
+   stopped=true
+   for(const operation of active.values())operation.controller.abort()
+   await Promise.all([...active.values()].map(operation=>operation.done))
+   await Promise.all([...sessions.values()].map(disposePiSession))
+   sessions.clear()
+   const loaded=await runtimePromise?.catch(()=>null)
+   await (loaded?.runtime||loaded)?.dispose?.()
+ }
+ function diagnostic(id,device){
+   const owner=current()
+   if(device!==owner.device||!uuid(id))throw Error('No current paired request.')
+   const turn=getTurnState.get(device,id),failure=getFailure.get(device,id)
+   if(!turn&&!failure)return {state:'no-recorded-turn'}
+   ensure(owner)
+   return {state:turn?.state||'unknown',...(failure?{failure:safePiFailure(failure.stage,failure.status,failure.at,failure)}:{})}
+ }
+ return {rows,profile,run,dispatch,recover,stop,diagnostic,stopNamed}
+}

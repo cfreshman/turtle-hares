@@ -1,0 +1,32 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="dark"><title>Station | Turtle Hares</title><link rel="stylesheet" href="/station.css"><script type="importmap">{"imports":{"three":"/three/build/three.module.js","three/addons/":"/three/examples/jsm/"}}</script></head><body>
+<main class="station">
+<header class="header"><div class="brand"><div class="mark"><img src="/logo.svg" alt=""></div><div><h1>STATION</h1><p><b id="host">BOX</b></p></div></div>
+<div class="head-summary"><span class="head-dot" id="bridge-dot"></span><div><div id="bridge-text">Checking local status</div><small id="board-live">Board status pending</small></div></div>
+<div class="weather"><div class="weather-main"><strong id="temperature">—°</strong><div><span>PROVIDENCE</span><small id="weather-desc">NWS · loading</small></div></div><div class="weather-hours" id="weather-hours"></div></div>
+<div class="clock"><strong id="clock">—:—</strong><div><span id="ampm">—</span><small id="date">—</small></div></div></header>
+<div class="body-grid">
+<section class="diagnostics"><section class="bento signal-panel">
+  <div class="section-title"><span class="section-code"><i></i>01</span><h2>Attention</h2><span class="fresh" id="work-source">CHECKING</span></div>
+  <div class="signal-grid" id="signals"><div class="signal"><b>—</b><div><strong>Checking diagnostics</strong><small>Live data pending</small></div></div></div>
+  </section><section class="bento system-panel"><div class="chart-heading"><div><span class="section-code"><i></i>02</span><h2>System</h2></div><span class="fresh" id="series-age">LAST HOUR</span></div>
+  <div class="chart-grid">
+    <article class="chart"><div class="chart-top"><div><span class="legend cpu-color"></span>CPU <b id="cpu">—</b><span>%</span></div><div><span class="legend ram-color"></span>RAM <b id="ram">—</b><span>%</span></div></div><svg id="chart-1" viewBox="0 0 420 130" preserveAspectRatio="none" aria-label="Actual CPU and RAM history over the last hour"><g class="grid"><path d="M0 1H420M0 43H420M0 86H420M0 129H420"/></g><path class="threshold" d="M0 13H420"/><polyline class="cpu-line"></polyline><polyline class="ram-line"></polyline></svg><div class="chart-foot"><span>−60 MIN</span><span id="ram-peak">RAM peak —</span><span>NOW</span></div><div class="metric-detail" id="cpu-detail">Processor · RAM status</div></article>
+    <article class="chart"><div class="chart-top"><div><span class="legend gpu-color"></span>GPU <b id="gpu">—</b><span>%</span></div><div><span class="legend vram-color"></span>VRAM <b id="vram">—</b><span>%</span></div></div><svg id="chart-2" viewBox="0 0 420 130" preserveAspectRatio="none" aria-label="Actual GPU and graphics memory history over the last hour"><g class="grid"><path d="M0 1H420M0 43H420M0 86H420M0 129H420"/></g><path class="threshold" d="M0 13H420"/><polyline class="gpu-line"></polyline><polyline class="vram-line"></polyline></svg><div class="chart-foot"><span>−60 MIN</span><span id="vram-peak">VRAM peak —</span><span>NOW</span></div><div class="metric-detail" id="gpu-detail">Graphics status</div></article>
+  </div>
+  </section><section class="bento audio-panel"><div class="section-title"><span class="section-code"><i></i>03</span><h2>Audio</h2><span class="fresh" id="audio-source">CHECKING</span></div>
+    <div class="audio-top"><div><span class="audio-label">JARVIS · MIC</span><strong id="jarvis-state">Checking</strong></div><div><span class="audio-label">LAST WAKE</span><strong id="wake-time">—</strong></div><div><span class="audio-label">TALK · RAIN</span><strong id="talk-state">Checking</strong></div></div>
+    <div class="audio-wave" id="audio-wave"><svg id="voice-graph" viewBox="0 0 800 70" preserveAspectRatio="none" aria-label="Recent microphone RMS when available"><g id="recording-spans"></g><path d="M0 1H800M0 35H800M0 69H800" class="voice-grid"/><polyline id="voice-path"/><g id="wake-marker"></g></svg><div class="audio-unavailable" id="voice-unavailable">Mic RMS unavailable · no waveform</div></div><div class="audio-foot"><span>−45 SEC</span><span id="voice-detail">Local numeric status only</span><span>NOW</span></div>
+  </section></section>
+<section class="output">
+  <div class="section-title"><span class="section-code"><i></i>05</span><h2 id="output-heading">Gallery</h2><span class="fresh" id="ambient-mode">CONNECTING</span></div>
+  <div class="art-frame" id="art-frame"><img id="ambient-art" alt="Current gallery artwork" hidden><div id="art-empty" class="art-empty">Waiting for displayed frame</div><canvas id="ambient-canvas"></canvas></div>
+  <div class="art-meta"><strong id="art-label">Gallery</strong><span id="art-time">Waiting for preview</span></div>
+  <div class="music-card bento"><div class="cover-frame"><img id="album-art" alt="" hidden><span id="cover-empty">Artwork unavailable</span></div><div class="media"><div class="media-line"><span class="media-note">♫</span><strong id="track-title">Rain · Spotify</strong><span id="media-state">UNAVAILABLE</span></div><div class="media-artist" id="track-artist">Playback metadata</div><div class="media-progress"><div class="progress-rail"><div id="media-fill"></div></div><span id="media-time">-</span></div></div></div>
+<section class="bento event-panel"><div class="event-heading"><div><span class="section-code"><i></i>04</span><h2>Signals</h2></div><span class="fresh" hidden></span></div>
+  <div class="events" id="events"><div class="event"><time>—</time><strong>Waiting for live observations</strong><span></span></div></div>
+</section>
+<section class="bento storage-panel footer"><h2>Storage &amp; archive</h2><div class="foot-item"><strong>C:</strong><span id="c-free">—</span><div class="foot-rail"><i id="c-fill"></i></div></div><div class="foot-item"><strong>E:</strong><span id="e-free">—</span><div class="foot-rail"><i id="e-fill"></i></div></div><div class="foot-item archive-foot"><strong>ARCHIVE</strong><span id="archive-detail">Checking index</span></div><div class="foot-item uptime-foot"><strong>PC UP</strong><span id="uptime">—</span></div><div class="foot-item sync"><span id="updated">REFRESH —</span><small>LOCAL DISPLAY · READ ONLY</small></div></section>
+</section>
+</div>
+
+</main><script type="module" src="/station.js"></script><script type="module" src="/ambient-viz.js"></script></body></html>

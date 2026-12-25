@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>EnvironmentVariables</key>
+	<dict>
+		<key>KIOSK_ARCHIVE_TRANSPORT</key>
+		<string>mtls</string>
+	</dict>
+	<key>Label</key>
+	<string>org.cyrus.kiosk-neutrino-gallery</string>
+	<key>ProgramArguments</key>
+	<array>
+		<string>/usr/bin/python3</string>
+		<string>/Users/owner/dev/turtle-hares/work/dot-introsvg-challenger/raw-neutrino-live.py</string>
+	</array>
+	<key>RunAtLoad</key>
+	<true/>
+	<key>StandardErrorPath</key>
+	<string>/Users/owner/dev/turtle-hares/work/dot-introsvg-challenger/neutrino-live.log</string>
+	<key>StandardOutPath</key>
+	<string>/Users/owner/dev/turtle-hares/work/dot-introsvg-challenger/neutrino-live.log</string>
+	<key>WorkingDirectory</key>
+	<string>/Users/owner/dev/turtle-hares/work/dot-introsvg-challenger</string>
+</dict>
+</plist>

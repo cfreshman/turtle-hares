@@ -1,0 +1,47 @@
+@font-face{font-family:Noto;src:url(/noto-sans-mono.ttf) format('truetype');font-display:swap}
+*{box-sizing:border-box}
+body{font:16px/1.6 Noto,ui-monospace,monospace;letter-spacing:-.028em;color:#000;margin:0;background:#fff}
+main{width:min(100% - 40px,700px);margin:0 auto 64px}
+header{display:flex;align-items:center;gap:10px;margin:22px 0 42px;font-weight:700}
+h1,h2{letter-spacing:-.06em;line-height:1.24}
+h1{font-size:clamp(1.85rem,5vw,2.65rem);margin:0}
+h2{margin:0;font-size:1.25rem}
+section,footer{border-top:1px solid #d8dce0;margin:32px 0;padding:26px 0 0}
+a{color:inherit;text-underline-offset:3px}
+.download{display:inline-flex;align-items:center;background:black;color:white;border-radius:12px;font-weight:580;gap:8px;padding:11px 17px;text-decoration:none}
+svg{fill:currentColor;width:20px;height:20px}
+.fine,footer{font-size:.87rem}
+pre{font:inherit;background:#f2f4f6;border-radius:13px;padding:16px;font-size:.875rem;white-space:pre-wrap}
+code{font:inherit;overflow-wrap:anywhere;letter-spacing:-.04em}
+pre code{user-select:all}
+[hidden]{display:none!important}
+header{margin-bottom:24px}
+header img{width:34px;height:34px}
+main{margin-bottom:48px}
+body{font-size:15px;line-height:1.57}
+button,select,kbd{font:inherit;color:inherit}
+button{cursor:pointer;border:0;border-radius:10px;min-height:44px;padding:9px 16px;font-weight:590}
+.copy{background:#111;color:white;display:inline-flex;align-items:center;gap:10px}
+.copy:disabled{opacity:.55;cursor:default}
+.tabs{display:inline-flex;padding:3px;border-radius:12px;gap:3px;background:#f0f2f5;margin:14px 0}
+.tabs button{background:none;min-height:38px;font-size:.92rem;letter-spacing:-.035em}
+.tabs button[aria-pressed=true]{background:white;box-shadow:0 1px 3px #0002}
+section{margin:6px 0 18px;padding-top:24px}
+#start{padding-bottom:4px}
+label{display:block;font-size:.9rem;font-weight:620;margin:22px 0 6px}
+select{width:100%;padding:10px 14px;border:1px solid #b8bec7;border-radius:11px;background:white;min-height:50px;font-size:1rem;letter-spacing:-.04em;text-overflow:ellipsis}
+#description,.fine,footer{font-size:.85rem}
+#pickRow{margin:14px 0;display:flex;gap:8px;align-items:center;font-weight:490}
+#pickRow input{width:18px;height:18px;margin:0;accent-color:#111}
+#access{border:1px solid #d2d6dd;border-radius:12px;padding:10px 16px 13px;margin:18px 0;min-width:0}
+#access.full{border-color:#d7a245;background:#fff9eb}
+#access legend{font-size:.9rem;font-weight:610;padding-inline:5px}
+#access label{display:inline-flex;gap:7px;margin:3px 18px 3px 0;align-items:center}
+#access input{accent-color:#111;width:17px;height:17px;margin:0}
+#accessNote{font-size:.85rem;margin:5px 0 0}
+aside{font-size:.89rem;line-height:1.52;background:#f1f5fa;padding:15px 17px;border-radius:13px;margin:12px 0 20px}
+aside p{margin:6px 0}
+#feedback:not(:empty){padding:9px 13px;border-radius:9px;background:#e4edfb;margin-top:9px}
+summary{cursor:pointer;font-size:.9rem;font-weight:570;padding:10px 0}
+kbd{padding:1px 6px;border:1px solid #d4d8e0;border-radius:5px;background:#f7f8fa;font-size:.86rem}
+@media(max-width:430px){main{width:calc(100% - 32px)}.tabs{display:flex}.tabs button{flex:1;white-space:nowrap;padding:6px;font-size:.84rem}select{font-size:1rem;padding-inline:6px}pre{font-size:.78rem}}

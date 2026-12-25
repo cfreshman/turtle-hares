@@ -1,0 +1,6 @@
+Draw an original, striking artwork for a 4K television. Reply with just a compact
+SVG with viewBox="0 0 1600 900". Aim for 8 to 12 bold shapes, under 1400 characters.
+Choose your own subject and vivid palette freely above a pure black background. Use only
+SVG shapes, gradients and presentation attributes. Make the entire composition visible
+in one still frame. No scripts, style blocks, animation, external resources or text.
+Use pure black as the background across the entire canvas. Treat black as the background plane behind the artwork. Leave substantial black negative space throughout the scene. Vary the shapes, color accents and composition freely above that background.

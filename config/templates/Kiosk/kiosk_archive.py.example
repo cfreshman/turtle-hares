@@ -1,0 +1,115 @@
+"""Local bounded spool and fixed destination for kiosk-generated artwork."""
+import base64, hashlib, json, os, re, struct, subprocess, time, urllib.request, uuid
+import xml.etree.ElementTree as ET
+import xml.parsers.expat as expat
+import ssl
+from http.client import HTTPSConnection
+from pathlib import Path
+RUN_ID=str(uuid.uuid4())
+MAX_SPOOL=256*1024*1024
+MAX_PNG=6*1024*1024
+REVIEW_MODEL='gemma4:latest'
+REVIEW_PROMPT=('Describe the rendered artwork in plain text. Note the visual composition, palette, '
+               'one strength and one concrete weakness. 80 words maximum. Describe only what is visible.')
+
+def safe_svg_root(svg):
+    raw=svg.encode('utf-8')
+    if len(raw)>131072: raise ValueError('SVG exceeds 128KiB source bound')
+    def forbid(*_): raise ValueError('SVG declarations/entities/processing instructions forbidden')
+    parser=expat.ParserCreate()
+    parser.StartDoctypeDeclHandler=forbid
+    parser.EntityDeclHandler=forbid
+    parser.ExternalEntityRefHandler=forbid
+    parser.ProcessingInstructionHandler=forbid
+    parser.SetParamEntityParsing(expat.XML_PARAM_ENTITY_PARSING_NEVER)
+    try: parser.Parse(raw,True)
+    except expat.ExpatError: raise ValueError('SVG XML malformed') from None
+    root=ET.fromstring(raw)
+    # ET drops ordinary XML comments, which have no visual meaning. Reapply
+    # the original raw-resource gate to parsed non-comment XML, not comments.
+    checked=ET.tostring(root,encoding='unicode').replace('http://www.w3.org/2000/svg','').replace('http://www.w3.org/1999/xlink','')
+    if chr(92) in checked: raise ValueError('SVG backslash escape forbidden')
+    if re.search(r'@import|file:|https?://',checked,re.I): raise ValueError('SVG external resource forbidden')
+    for node in root.iter():
+        for key,val in node.attrib.items():
+            if chr(92) in val: raise ValueError('SVG attribute escape forbidden')
+            if re.search(r'(?:https?:|data:|file:|javascript:|@import|//)',val,re.I): raise ValueError('SVG external resource attribute forbidden')
+            if key.endswith('}base') or key=='style': raise ValueError('SVG style/base attribute forbidden')
+            if key.split('}')[-1]=='href' and not re.fullmatch(r'#[A-Za-z0-9_.:-]+',val): raise ValueError('SVG href must be local fragment')
+            if any(not re.fullmatch(r"#[A-Za-z0-9_.:-]+",m.strip(" '\"")) for m in re.findall(r'url\s*\((.*?)\)',val,re.I)): raise ValueError('SVG URL must be local fragment')
+    return root
+
+def render(doc):
+    svg=doc[doc.index('<svg'):doc.rindex('</svg>')+6]
+    safe_svg_root(svg)
+    result=subprocess.run(['/opt/homebrew/bin/rsvg-convert','-w','1280','-h','720'],
+                          input=svg.encode(),capture_output=True,check=True,timeout=15)
+    image=result.stdout
+    if not 24<=len(image)<=MAX_PNG or image[:8]!=b'\x89PNG\r\n\x1a\n' or struct.unpack('>II',image[16:24])!=(1280,720):
+        raise ValueError('invalid render output')
+    return svg,image
+
+def visible_coverage(image):
+    result=subprocess.run(['/opt/homebrew/bin/ffmpeg','-nostdin','-hide_banner','-loglevel','error','-f','png_pipe','-i','pipe:0','-frames:v','1','-f','rawvideo','-pix_fmt','rgba','pipe:1'],input=image,capture_output=True,timeout=12,check=True)
+    rgba=result.stdout
+    pixels=1280*720
+    if len(rgba)!=pixels*4: raise ValueError('Unexpected coverage raster size')
+    # Alpha-composite on black. Count pixels where any channel reaches 16/255.
+    count=sum(max(r,g,b)*a >=16*255 for r,g,b,a in zip(rgba[0::4],rgba[1::4],rgba[2::4],rgba[3::4]))
+    return 100*count/pixels
+
+def review(image):
+    body=dict(model=REVIEW_MODEL,prompt=REVIEW_PROMPT,images=[base64.b64encode(image).decode()],stream=False,think=False,options={'num_predict':160,'num_ctx':32768})
+    req=urllib.request.Request('http://127.0.0.1:11434/api/generate',data=json.dumps(body).encode(),headers={'Content-Type':'application/json'})
+    with urllib.request.urlopen(req,timeout=120) as response:
+        text=json.load(response)['response'].strip()
+    if not text: raise ValueError('empty review')
+    return text[:1200]
+
+class ArchiveSpool:
+    def __init__(self,path):
+        self.path=Path(path)
+    def full(self):
+        self.path.mkdir(mode=0o700,exist_ok=True)
+        return sum(p.stat().st_size for p in self.path.glob('*.json'))>=MAX_SPOOL-MAX_PNG*2
+    def store(self,payload):
+        if self.full(): raise ValueError('kiosk archive spool full')
+        path=self.path/(payload['id']+'.json')
+        temp=path.with_suffix('.tmp')
+        with temp.open('x',encoding='utf-8') as f:
+            os.chmod(temp,0o600)
+            json.dump(payload,f,separators=(',',':')); f.flush(); os.fsync(f.fileno())
+        temp.replace(path)
+        fd=os.open(self.path,os.O_RDONLY)
+        try: os.fsync(fd)
+        finally: os.close(fd)
+    def deliver_one(self,sender=None):
+        if sender is None:
+            if os.environ.get('KIOSK_ARCHIVE_TRANSPORT')!='mtls': return False
+            def sender(raw):
+                tls=Path(__file__).resolve().parent/'archive-tls'
+                result=subprocess.run(['/usr/bin/curl','--noproxy','*','--connect-timeout','4','--max-time','20','--fail','--silent','--show-error','--cacert',str(tls/'server.crt'),'--cert',str(tls/'client.crt'),'--key',str(tls/'client.key'),'-H','Content-Type: application/json','--data-binary','@-','https://192.0.2.12:18765/kiosk_archive'], input=raw,capture_output=True,timeout=22,check=True)
+                if len(result.stdout)>4096: raise ValueError('oversized archive receipt')
+                return json.loads(result.stdout)
+        candidates=sorted(self.path.glob('*.json'),key=lambda p:p.stat().st_mtime)
+        if not candidates:return False
+        path=candidates[0]
+        try:
+            raw=path.read_bytes(); payload=json.loads(raw); ack=sender(raw)
+            if ack.get('id')!=payload['id'] or ack.get('imageSha256')!=payload['imageSha256'] or not re.fullmatch('[a-f0-9]{64}',ack.get('recordSha','')): return False
+            path.unlink()
+            return True
+        except Exception:return False
+
+def capture_iteration(spool,doc,prompt,model,ordinal,parent_id,generate_ms,review_fn=review,rendered=None,review_ms=None):
+    if rendered is None:
+        now=time.monotonic(); svg,image=render(doc); render_ms=int((time.monotonic()-now)*1000)
+    else:
+        svg,image,render_ms=rendered
+        if svg!=doc[doc.index('<svg'):doc.rindex('</svg>')+6]: raise ValueError('Validated archive source mismatch')
+    started=time.monotonic()
+    try: notes=review_fn(image)
+    except Exception: notes='Visual review unavailable; retry from archived frame.'
+    payload=dict(id=str(uuid.uuid4()),runId=RUN_ID,parentId=parent_id,at=time.strftime('%Y-%m-%dT%H:%M:%SZ',time.gmtime()),generator=model,reviewModel=REVIEW_MODEL,prompt=prompt,generatedSource=svg,notes=notes,timingMs={'generate':generate_ms,'render':render_ms,'review':int((time.monotonic()-started)*1000) if review_ms is None else review_ms},imageBase64=base64.b64encode(image).decode(),imageSha256=hashlib.sha256(image).hexdigest(),iteration=ordinal)
+    spool.store(payload)
+    return payload['id']

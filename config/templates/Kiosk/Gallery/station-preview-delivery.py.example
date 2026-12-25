@@ -1,0 +1,44 @@
+"""Publish only the actual displayed kiosk frame to the existing bounded authenticated PC preview route."""
+import pathlib,json,time,hashlib,base64,urllib.request,urllib.parse,subprocess,re
+ROOT=pathlib.Path(__file__).resolve().parent
+TLS=ROOT.parent.parent/'Kiosk'/'archive-tls'
+opener=urllib.request.build_opener(urllib.request.ProxyHandler({}))
+def get(path):
+    with opener.open('http://127.0.0.1:18767'+path,timeout=3) as r:return r.read(256*1024)
+def current():
+    state=json.loads(get('/state'));rid=state.get('id')
+    if not isinstance(rid,str) or not re.fullmatch('[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}',rid):raise ValueError('no current frame')
+    for base in ('puli-live-results','raw-live-results','neutrino-live-results'):
+        folder=ROOT/base/rid
+        if not (folder/'report.json').is_file():continue
+        rec=json.loads((folder/'report.json').read_text())
+        if rec.get('status')!='displayed' or rec.get('runId')!=rid:continue
+        png=(folder/'art.png').read_bytes();svg=get('/art?id='+urllib.parse.quote(rid))
+        if len(png)>6*1024*1024 or hashlib.sha256(png).hexdigest()!=rec.get('pngSha256') or hashlib.sha256(svg).hexdigest()!=rec.get('svgSha256'):raise ValueError('frame mismatch')
+        return rec,png
+    raise ValueError('current frame not yet persisted')
+def producer_online(rec):
+    try:
+        if rec.get('model')=='neutrino-2':
+            with opener.open('http://127.0.0.1:18769/health',timeout=1) as r:status=json.load(r)
+            return status.get('ready') is True and status.get('model')=='neutrino-2'
+        with opener.open('http://127.0.0.1:8766/v1/models',timeout=1) as r:status=json.load(r)
+        return any(x.get('id')=='loyal-puli-30b' for x in status.get('data',[]))
+    except Exception:return False
+def run():
+    last_id=None;last=0.;last_online=None
+    while True:
+        try:
+            rec,png=current();online=producer_online(rec);now=time.monotonic()
+            if rec['runId']!=last_id or now-last>=15 or online!=last_online:
+                payload=dict(id=rec['runId'],generator=rec['model'],displayedAt=rec['displayedAtUtc'],observedAt=time.strftime('%Y-%m-%dT%H:%M:%SZ',time.gmtime()),producerOnline=online,sourceSha256=rec['svgSha256'],imageSha256=rec['pngSha256'],imageBase64=base64.b64encode(png).decode())
+                raw=json.dumps(payload,separators=(',',':')).encode()
+                result=subprocess.run(['/usr/bin/curl','--noproxy','*','--connect-timeout','4','--max-time','12','--fail','--silent','--show-error','--cacert',str(TLS/'server.crt'),'--cert',str(TLS/'client.crt'),'--key',str(TLS/'client.key'),'-H','Content-Type: application/json','--data-binary','@-','https://192.0.2.12:18765/kiosk_preview'],input=raw,capture_output=True,timeout=14,check=True)
+                ack=json.loads(result.stdout)
+                if ack.get('id')!=payload['id'] or ack.get('imageSha256')!=payload['imageSha256']:raise ValueError('preview receipt mismatch')
+                if rec['runId']!=last_id:print('Current gallery preview acknowledged',rec['runId'],flush=True)
+                last_id=rec['runId'];last=now;last_online=online
+        except Exception:pass
+        time.sleep(1.)
+if __name__=='__main__':run()
+

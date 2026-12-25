@@ -1,0 +1,15 @@
+[Unit]
+Description=Turtle Hares local timers and alarms on Rain
+After=pipewire.service
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/python3 -B %h/rain-timers/timers.py serve
+Restart=on-failure
+RestartSec=2
+UMask=0077
+NoNewPrivileges=yes
+
+[Install]
+WantedBy=default.target
+

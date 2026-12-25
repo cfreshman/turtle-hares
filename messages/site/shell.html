@@ -1,0 +1,314 @@
+<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#ffffff"><meta name="color-scheme" content="light">
+<meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-title" content="turtle-hares">
+<meta name="apple-mobile-web-app-status-bar-style" content="default"><meta name="robots" content="noindex,nofollow">
+<title>turtle-hares</title>
+<link rel="manifest" href="/app.webmanifest"><link rel="apple-touch-icon" href="/icon-180.png?v=10">
+<link rel="icon" href="/icon-192.png?v=10"><link rel="stylesheet" href="/app.css"><script src="/deployment-profile.local.js"></script>
+<script type="module" src="/app.mjs?v=2026.12.24.192"></script>
+<link rel="stylesheet" href="/board.css?v=2026.12.24.192"><link rel="stylesheet" href="/table-pane.css"><link rel="stylesheet" href="/table-compose.css"><link rel="stylesheet" href="/readings.css"><link rel="stylesheet" href="/finish.css"><link rel="stylesheet" href="/now-playing.css?v=2026.12.24.192">
+</head><body><main id="shell">
+<section id="gate">
+<div class="welcome"><img id="logo" src="/icon-512.png?v=10" width="86" height="86" alt="">
+<h1 id="gateTitle">Connect your phone</h1><p id="hint">One private thread for your ideas, work in progress and decisions.</p>
+<div id="install" hidden>
+<p><svg><use href="/icons.svg#share"/></svg> Tap <b>Share</b> in Safari.</p>
+<p><svg><use href="/icons.svg#plus-square"/></svg> Pick <b>Add to Home Screen</b>, keep <b>Open as Web App</b> on if shown, then tap <b>Add</b>.</p>
+<p><img src="/icon-192.png?v=10" width="22" height="22" alt=""> Open <b>turtle-hares</b> from your Home Screen to pair it.</p>
+</div>
+<button class="primary" id="scan" hidden><svg><use href="/icons.svg#qr-code"/></svg>Scan pairing QR</button>
+<button class="quiet" id="join" disabled>Use a text code instead</button>
+<button class="quiet" id="companionJoin" hidden>Link this desktop</button>
+<div id="companionPanel" hidden>
+<p>On your paired phone, open <b>Settings → Link desktop or another device</b> and scan this QR.</p>
+<canvas id="companionQR" aria-label="Companion pairing QR" width="360" height="360"></canvas>
+<p>The phone must approve this link. Both devices will share the same encrypted conversation.</p>
+</div>
+<div id="pairing" hidden>
+<button id="code" aria-label="Copy pairing code"></button>
+<p id="expires"></p>
+<button id="copyCode" class="primary"><svg><use href="/icons.svg#copy"/></svg>Copy code</button>
+<button id="cancelJoin" class="quiet">Cancel</button>
+</div>
+<p id="notice" role="status"></p>
+</div>
+<div class="foot"><svg><use href="/icons.svg#lock-simple"/></svg> Only approved devices can join.</div>
+</section>
+<section id="thread" hidden>
+<div id="update" hidden><span>New version available</span><button id="reload">Reload</button></div>
+<section id="reader101" aria-label="101 Reader" hidden>
+ <button type="button" id="readerNotice">Opening 101…</button>
+</section>
+<section id="workspace" aria-label="Tasks" hidden>
+ <div class="workTop"><div class="workMode" role="group" aria-label="Task view"><button id="cardsTab" aria-pressed="true">Board</button><button id="plansTab" aria-pressed="false">Plans</button><button id="tableTab" aria-pressed="false">Table</button><button id="tablesTab" aria-pressed="false">Tables</button></div>
+  <button id="workRefresh" class="icon" aria-label="Refresh workspace"><svg><use href="/icons.svg#arrows-clockwise"/></svg></button>
+  <button id="workAdd"><svg><use href="/icons.svg#plus"/></svg><span id="workAddLabel">Task</span></button>
+ </div>
+ <div id="workFilters"><select id="planFilter" aria-label="Filter by plan"><option value="">All plans</option></select><input type="search" id="workFind" aria-label="Find tasks" placeholder="Search">
+   <label class="scopePick"><svg><use href="/icons.svg#funnel"/></svg><select id="taskScope" aria-label="Filter by availability"><option value="">All tasks</option><option value="ready">Ready to claim</option><option value="claimed">Claimed</option><option value="waiting">Waiting</option><option value="mine">My claims</option></select></label>
+ </div>
+ <button id="scopeClear" hidden><span></span><svg><use href="/icons.svg#x"/></svg></button>
+ <div id="workSummary" role="group" aria-label="Task status"></div><div id="workBody"></div>
+ <div class="workBar"><span id="workState" role="status"></span><button id="workComputers"><svg><use href="/icons.svg#desktop"/></svg>Computers</button></div>
+</section>
+<div id="searchLine" hidden><input type="search" id="find" autocorrect="off" aria-label="Find messages" placeholder="Find messages"><small id="matches"></small>
+<button id="savedFilter" class="icon" aria-label="Search saved messages" aria-pressed="false"><svg><use href="/icons.svg#bookmark-simple"/></svg></button>
+<button id="prevHit" class="icon" aria-label="Older match"><svg><use href="/icons.svg#caret-up"/></svg></button>
+<button id="nextHit" class="icon" aria-label="Newer match"><svg><use href="/icons.svg#caret-down"/></svg></button>
+<button id="closeSearch" class="icon" aria-label="Close search and restore position"><svg><use href="/icons.svg#x"/></svg></button></div>
+<div id="recallModes" hidden role="group" aria-label="Search type"><button id="literal" aria-pressed="true">Exact words</button><button id="meaning" aria-pressed="false">Meaning</button></div>
+<section id="recallList" aria-label="Related messages" hidden></section>
+<div id="pinBar" hidden><button id="gotoPin"><svg><use href="/icons.svg#push-pin"/></svg><span id="pinName"></span></button><button id="unpin" class="icon" aria-label="Unpin"><svg><use href="/icons.svg#x"/></svg></button></div>
+<div id="enableBar" hidden><button id="enable"><svg><use href="/icons.svg#bell"/></svg>Turn on notifications</button><button class="icon" id="hideEnable" aria-label="Dismiss"><svg><use href="/icons.svg#x"/></svg></button></div>
+<div id="conversation" aria-live="polite" role="log" tabindex="0"></div>
+<button id="latest" aria-label="Jump to latest" hidden><svg><use href="/icons.svg#arrow-down"/></svg><span id="fresh"></span></button>
+<div id="dock">
+<div id="quote" hidden><div id="replyBody"></div><button type="button" id="cancelReply" class="icon" aria-label="Cancel reply"><svg><use href="/icons.svg#x"/></svg></button></div>
+<form id="composer">
+<div id="tableAttachments" class="tableAttachments" hidden></div>
+<div id="attachment" hidden><div class="photoStrip" id="regularStrip"></div><span id="caption"></span></div>
+<input id="file" type="file" multiple hidden accept="image/*">
+<div id="composerSurface">
+<canvas id="inlineWave" aria-hidden="true" hidden></canvas>
+<div id="activity" hidden aria-live="polite" aria-label="Model activity"></div>
+<div class="bar">
+<canvas id="micBloom" aria-hidden="true"></canvas>
+<div id="micState" hidden>
+<button type="button" id="expandRecorder" aria-label="Expand recorder"><strong id="listening" role="status"></strong></button><div id="inputLevel" role="meter" aria-label="Microphone level" aria-valuemin="0" aria-valuemax="100" hidden></div><time id="elapsed" aria-hidden="true">0:00</time>
+<button type="button" id="retryVoice" hidden>Retry</button>
+</div>
+<button type="button" id="chosenVoice" hidden aria-label="Clear voice for this note"><svg><use href="/icons.svg#waveform"/></svg><span></span><svg><use href="/icons.svg#x"/></svg></button>
+<textarea id="text" placeholder="Message…" rows="1" aria-label="Message" maxlength="20000" enterkeyhint="enter"></textarea>
+<div class="tools">
+<button id="attach" type="button" aria-label="Attach a photo" class="icon"><svg><use href="/icons.svg#image-square"/></svg></button>
+<button type="button" id="route" aria-label="Choose who answers" hidden><span id="to">Auto</span><svg><use href="/icons.svg#caret-down"/></svg></button>
+<div id="recording" hidden><button id="cancelMic" type="button">Cancel</button><span id="endHint">End &amp; send</span></div>
+<button id="mic" type="button" class="icon" title="Dictate" aria-label="Dictate"><svg><use href="/icons.svg#microphone"/></svg></button>
+<label id="switchMic" hidden><svg><use href="/icons.svg#microphone"/></svg><input type="checkbox" switch role="switch" aria-label="Dictate" id="micSwitch"></label>
+<button id="send" aria-label="Send" disabled hidden><svg><use href="/icons.svg#paper-plane-tilt"/></svg></button></div></div></div></form>
+</div>
+<nav id="tabs" aria-label="Workspace"><button id="all" aria-pressed="true" aria-label="Chat" title="Chat"><svg aria-hidden="true"><use href="/icons.svg#chat-circle-text"/></svg><span class="tabWord">Chat</span></button><button id="attention" aria-pressed="false">Cards <span id="count"></span></button><button id="tasksTab" aria-pressed="false">Tasks</button><button id="readerTab" aria-label="101 Reader" aria-pressed="false">101</button><button id="openAgents" class="icon" aria-label="Agents"><svg><use href="/icons.svg#users-three"/></svg></button><button id="ratings" class="icon" aria-label="Jev scores"><svg><use href="/icons.svg#chart-polar"/></svg></button><button id="outputs" class="icon" aria-label="Outputs" title="Outputs"><svg><use href="/icons.svg#cube"/></svg></button><button id="settings" class="icon" aria-label="Settings" hidden><svg><use href="/icons.svg#gear"/></svg></button></nav>
+<aside id="nowPlayingFooter" hidden aria-label="Music on Rain"><button id="nowOpen" type="button" aria-label="Open now playing"><img id="nowArt" alt="" referrerpolicy="no-referrer" hidden><span id="nowText"><span id="nowTitle"></span><span id="nowArtist"></span></span></button><button id="nowPlay" type="button" aria-label="Play or pause"><svg aria-hidden="true"><use href="/icons.svg#play"/></svg></button><button id="nowNext" type="button" aria-label="Next song"><svg aria-hidden="true" viewBox="0 0 256 256" fill="currentColor"><path d="M200,32a8,8,0,0,0-8,8v69.23L72.43,34.45A15.95,15.95,0,0,0,48,47.88V208.12a16,16,0,0,0,24.43,13.43L192,146.77V216a8,8,0,0,0,16,0V40A8,8,0,0,0,200,32ZM64,207.93V48.05l127.84,80Z"/></svg></button></aside>
+</section>
+<dialog id="nowPlayingDetail" aria-label="Now playing"><img id="nowBigArt" alt="Album art" referrerpolicy="no-referrer" hidden><div id="nowBigText"><h2 id="nowBigTitle"></h2><p id="nowBigArtist"></p></div><div id="nowTimeline"><input id="nowSeek" type="range" min="0" max="0" step="1000" aria-label="Seek"><div id="nowTime"><span id="nowElapsed">0:00</span><span aria-hidden="true">/</span><span id="nowDuration">0:00</span></div></div><div id="nowButtons"><button type="button" id="nowBigPlay" aria-label="Play or pause"><svg aria-hidden="true"><use href="/icons.svg#play"/></svg></button><button type="button" id="nowPrevious" aria-label="Previous song"><svg aria-hidden="true" viewBox="0 0 256 256" fill="currentColor"><path d="M199.81,34a16,16,0,0,0-16.24.43L64,109.23V40a8,8,0,0,0-16,0V216a8,8,0,0,0,16,0V146.77l119.57,74.78A15.95,15.95,0,0,0,208,208.12V47.88A15.86,15.86,0,0,0,199.81,34ZM192,208,64.16,128,192,48.07Z"/></svg></button><button type="button" id="nowBigNext" aria-label="Next song"><svg aria-hidden="true" viewBox="0 0 256 256" fill="currentColor"><path d="M200,32a8,8,0,0,0-8,8v69.23L72.43,34.45A15.95,15.95,0,0,0,48,47.88V208.12a16,16,0,0,0,24.43,13.43L192,146.77V216a8,8,0,0,0,16,0V40A8,8,0,0,0,200,32ZM64,207.93V48.05l127.84,80Z"/></svg></button><button type="button" id="nowShuffle" hidden aria-pressed="false" aria-label="Turn shuffle on" title="Turn shuffle on"><svg aria-hidden="true" viewBox="0 0 256 256" fill="currentColor"><path d="M237.66,178.34a8,8,0,0,1,0,11.32l-24,24a8,8,0,0,1-11.32-11.32L212.69,192H200.94a72.12,72.12,0,0,1-58.59-30.15l-41.72-58.4A56.1,56.1,0,0,0,55.06,80H32a8,8,0,0,1,0-16H55.06a72.12,72.12,0,0,1,58.59,30.15l41.72,58.4A56.1,56.1,0,0,0,200.94,176h11.75l-10.35-10.34a8,8,0,0,1,11.32-11.32ZM143,107a8,8,0,0,0,11.16-1.86l1.2-1.67A56.1,56.1,0,0,1,200.94,80h11.75L202.34,90.34a8,8,0,0,0,11.32,11.32l24-24a8,8,0,0,0,0-11.32l-24-24a8,8,0,0,0-11.32,11.32L212.69,64H200.94a72.12,72.12,0,0,0-58.59,30.15l-1.2,1.67A8,8,0,0,0,143,107Zm-30,42a8,8,0,0,0-11.16,1.86l-1.2,1.67A56.1,56.1,0,0,1,55.06,176H32a8,8,0,0,0,0,16H55.06a72.12,72.12,0,0,0,58.59-30.15l1.2-1.67A8,8,0,0,0,113,149Z"/></svg></button><button type="button" id="nowRepeat" hidden aria-label="Repeat off" title="Repeat off"><svg aria-hidden="true" viewBox="0 0 256 256" fill="currentColor"><path class="repeatNormal" d="M24,128A72.08,72.08,0,0,1,96,56H204.69L194.34,45.66a8,8,0,0,1,11.32-11.32l24,24a8,8,0,0,1,0,11.32l-24,24a8,8,0,0,1-11.32-11.32L204.69,72H96a56.06,56.06,0,0,0-56,56,8,8,0,0,1-16,0Zm200-8a8,8,0,0,0-8,8,56.06,56.06,0,0,1-56,56H51.31l10.35-10.34a8,8,0,0,0-11.32-11.32l-24,24a8,8,0,0,0,0,11.32l24,24a8,8,0,0,0,11.32-11.32L51.31,200H160a72.08,72.08,0,0,0,72-72A8,8,0,0,0,224,120Z"/><path class="repeatOne" d="M24,128A72.08,72.08,0,0,1,96,56H204.69L194.34,45.66a8,8,0,0,1,11.32-11.32l24,24a8,8,0,0,1,0,11.32l-24,24a8,8,0,0,1-11.32-11.32L204.69,72H96a56.06,56.06,0,0,0-56,56,8,8,0,0,1-16,0Zm200-8a8,8,0,0,0-8,8,56.06,56.06,0,0,1-56,56H51.31l10.35-10.34a8,8,0,0,0-11.32-11.32l-24,24a8,8,0,0,0,0,11.32l24,24a8,8,0,0,0,11.32-11.32L51.31,200H160a72.08,72.08,0,0,0,72-72A8,8,0,0,0,224,120Zm-88,40a8,8,0,0,0,8-8V104a8,8,0,0,0-11.58-7.16l-16,8a8,8,0,1,0,7.16,14.31l4.42-2.21V152A8,8,0,0,0,136,160Z"/></svg></button><button type="button" id="nowSpectrum" aria-label="Turn spectrum lights on"><svg aria-hidden="true"><use href="/icons.svg#waveform"/></svg><span id="nowSpectrumLabel">Spectrum</span></button></div><div id="nowExtras"><label id="nowVolumeLabel"><svg id="nowVolumeShape" viewBox="0 0 96 20" preserveAspectRatio="none" aria-hidden="true"><defs><clipPath id="nowVolumeClip"><rect id="nowVolumeFill" width="0" height="20"/></clipPath></defs><path d="M 5.162 4.605 L 86.603 1.009 A 9 9 0 0 1 86.603 18.991 L 5.162 15.395 A 5.4 5.4 0 0 1 5.162 4.605 Z" fill="#414141"/><path d="M 5.162 4.605 L 86.603 1.009 A 9 9 0 0 1 86.603 18.991 L 5.162 15.395 A 5.4 5.4 0 0 1 5.162 4.605 Z" fill="white" clip-path="url(#nowVolumeClip)"/></svg><input id="nowVolume" type="range" min="0" max="100" aria-label="Speaker volume"></label></div></dialog>
+<div id="starting" role="status">Loading messages…</div>
+<div id="toast" role="status" hidden></div>
+<dialog id="recorder" aria-labelledby="recordPhase">
+ <canvas id="recordBloom" aria-hidden="true"></canvas>
+ <canvas id="sendWave" aria-hidden="true" hidden></canvas>
+ <div class="recordHead">
+  <button id="collapseRecorder" type="button" aria-label="Minimize recorder" autofocus><svg><use href="/icons.svg#caret-down"/></svg></button>
+  <div class="recordBadge"><span></span><strong id="recordPhase" role="status">Opening mic…</strong><time id="recordTime">0:00</time></div>
+  <button id="cancelFull" type="button">Cancel</button>
+ </div>
+ <div id="recordAttachment" class="photoStrip" hidden></div>
+ <div id="recordWords" role="textbox" aria-readonly="true" aria-multiline="true" aria-label="Live transcript" tabindex="0" dir="auto"></div>
+ <div id="recordNotice" role="status" hidden></div>
+ <div class="recordFoot">
+  <input id="recordFile" type="file" multiple hidden accept="image/*">
+  <button id="recordAttach" type="button" aria-label="Attach a photo"><svg><use href="/icons.svg#image-square"/></svg></button>
+  <span id="recordRoute"></span>
+  <button type="button" id="endFull"><svg><use href="/icons.svg#paper-plane-tilt"/></svg>End &amp; send</button>
+  <label id="endSwitch" hidden><svg><use href="/icons.svg#paper-plane-tilt"/></svg>End &amp; send<input type="checkbox" switch role="switch" aria-label="End dictation and send" id="stopSwitch"></label>
+  <button type="button" id="retryFull" hidden>Retry</button>
+
+ </div>
+</dialog>
+<dialog id="reader"><div class="top"><h2>Scan pairing QR</h2><button class="icon close" aria-label="Close camera"><svg><use href="/icons.svg#x"/></svg></button></div>
+<video id="finder" playsinline muted autoplay></video><p id="scanStatus" role="status"></p></dialog>
+<dialog id="lightbox" aria-label="Full image"><button type="button" id="dismissPhoto" aria-label="Tap to close image" autofocus><img id="zoom" alt="Full attachment" draggable="false"></button></dialog>
+<dialog id="documentReader" aria-labelledby="documentTitle">
+ <div class="top">
+  <h2 id="documentTitle">Document</h2>
+  <a id="documentSave" class="icon" aria-label="Save HTML" title="Save HTML" hidden><svg><use href="/icons.svg#download-simple"/></svg></a>
+  <button class="icon close" aria-label="Close document"><svg><use href="/icons.svg#x"/></svg></button>
+ </div>
+ <div id="documentSpace"></div>
+ <div id="documentLoading"><span id="documentState" role="status"></span><button type="button" id="documentRetry" hidden>Try again</button></div>
+</dialog>
+<dialog id="messageActions"><div class="top"><h2>Details</h2><button class="icon close" aria-label="Close message actions"><svg><use href="/icons.svg#x"/></svg></button></div>
+<p id="excerpt"></p>
+<section hidden id="messageRecordings" aria-label="Original dictation">
+<div class="top"><strong>Recording</strong><select hidden id="takeNumber" aria-label="Choose take"></select></div>
+<audio controls playsinline id="originalAudio" hidden></audio><button type="button" id="shareOriginal" hidden>Share normalized recording</button><p id="originalWords" role="status"></p></section>
+<small id="messageVoice" hidden></small><div id="timing" hidden aria-label="Message times"></div>
+<button id="copyMessage"><svg><use href="/icons.svg#copy"/></svg>Copy</button>
+<button id="replyMessage"><svg><use href="/icons.svg#arrow-bend-up-left"/></svg>Reply</button>
+<button id="rateReply" hidden><svg><use href="/icons.svg#chart-polar"/></svg><span id="rateLabel">Rate with Jev</span></button>
+<button id="pinMessage"><svg><use href="/icons.svg#push-pin"/></svg><span id="pinLabel">Pin</span></button>
+<button id="laterMessage"><svg><use href="/icons.svg#bookmark-simple"/></svg><span id="laterLabel">Save for later</span></button>
+<button id="cardMessage"><svg><use href="/icons.svg#plus"/></svg>Create task</button>
+</dialog>
+<dialog id="workEdit" aria-labelledby="editHeading">
+ <form id="workForm">
+  <div class="top"><button type="button" id="workBack" class="icon" aria-label="Back to task" hidden><svg><use href="/icons.svg#arrow-left"/></svg></button><h2 id="editHeading"></h2><button type="button" id="workClose" class="icon close" aria-label="Close editor"><svg><use href="/icons.svg#x"/></svg></button></div>
+  <section id="jobDetails" hidden></section>
+  <label>Title<input id="workName" required maxlength="110" autocomplete="off"></label>
+  <label><span id="workNoteLabel">Details</span><textarea id="workNote" rows="4" maxlength="1400"></textarea></label>
+  <div class="workFields"><label>Responsible<input id="workOwner" maxlength="42" placeholder="Optional" autocomplete="off"></label><label>Due date<input id="workDue" type="date"></label></div>
+  <label>Priority (0–100)<input id="workPriority" type="number" min="0" max="100" step="1" value="50" required inputmode="numeric"></label>
+  <div id="cardFields" class="workFields"><label>Plan<select id="workPlan"></select></label><label>Status<select id="workLane"><option value="todo">To do</option><option value="doing">Doing</option><option value="review">Review</option><option value="done">Done</option></select></label></div>
+  <details id="taskLinks">
+    <summary><svg><use href="/icons.svg#tree-structure"/></svg><span id="linkTitle">Parent and dependencies</span><svg><use href="/icons.svg#caret-down"/></svg></summary>
+    <label>Parent task<select id="parentTask"></select></label>
+    <label>Waiting for<select id="waitingOn"></select></label>
+    <div id="waitingList"></div>
+  </details>
+  <label id="selfHold"><input type="checkbox" id="claimNew">Claim for me</label>
+  <p id="workHint" role="status"></p>
+  <div id="workActions"><button id="workSource" type="button">View message</button><button id="workDiscuss" type="button">Discuss in chat</button></div>
+  <div class="workFields"><button id="workArchive" type="button">Archive</button><button type="submit" id="workSave">Save</button></div>
+ </form>
+</dialog>
+<dialog id="computers" aria-labelledby="computerTitle">
+ <div class="top"><h2 id="computerTitle">Computers</h2><button type="button" class="icon close" aria-label="Close computers"><svg><use href="/icons.svg#x"/></svg></button></div>
+ <p>Link a computer to share tasks and plans. An approved Codex worker can also read Chat and check progress while it has an assignment. Local models get only the material for their task.</p>
+ <p>Already linked? Open <a href="/connect" target="_blank" rel="noopener">Connect this computer</a> on that computer and use Start worker.</p>
+ <div id="computerList"></div>
+ <form id="inviteForm">
+  <label>Computer name<input id="computerName" required maxlength="42" autocomplete="off" placeholder="MacBook Pro"></label>
+  <button id="inviteComputer" type="submit">Get a connection code</button>
+ </form>
+ <div id="computerCode" hidden><p id="codeUntil"></p><code id="codeText"></code><button id="copyCode" type="button">Copy code</button></div>
+ <p id="computerStatus" role="status"></p>
+ <details id="computerGuide"><summary>How to connect</summary>
+  <p>On that computer, open <a href="/connect#new" target="_blank" rel="noopener">Connect this computer</a> and choose First time. You’ll need Node.js 22 or later.</p>
+  <button id="copyConnector" type="button">Copy setup link</button>
+  <p>Enter the code at the Terminal prompt on the computer you want to link. Removing access releases its claims.</p>
+ </details>
+</dialog>
+<dialog id="agents" aria-labelledby="agentsTitle"><div class="top"><button id="agentBack" class="icon agentBack" type="button" aria-label="Back to all agents" hidden></button><h2 id="agentsTitle">Agents</h2><span id="agentsTime" aria-live="polite"></span><button type="button" id="refreshAgents" class="icon" aria-label="Refresh agents"><svg><use href="/icons.svg#arrows-clockwise"/></svg></button><button type="button" class="icon close" aria-label="Close agents"><svg><use href="/icons.svg#x"/></svg></button></div><div id="agentList"></div></dialog>
+<dialog id="myVoice" aria-labelledby="myVoiceTitle">
+<div class="top"><button id="backVoices" class="icon" type="button" aria-label="Back to voices" hidden></button><h2 id="myVoiceTitle">My voices</h2><button type="button" class="icon close" aria-label="Close voices"><svg><use href="/icons.svg#x"/></svg></button></div>
+<div id="voicePeopleRow">
+<div><label for="voicePeople">Profile</label><select id="voicePeople"></select></div>
+<button type="button" id="addVoicePerson">New profile</button>
+</div>
+<div id="voiceLibrary" hidden>
+<div id="voiceList" aria-label="Saved voices"></div>
+<button type="button" id="addVoice"><svg><use href="/icons.svg#plus"/></svg>Add a voice</button>
+</div>
+<div id="voiceCreate">
+<div id="voicePersonEntry" hidden><label for="voicePersonName">New profile name</label><input type="text" id="voicePersonName" maxlength="40" autocomplete="off"></div>
+<label for="voiceName">Voice name</label><input type="text" id="voiceName" maxlength="40" placeholder="Normal, British, low voice…" autocomplete="off">
+<p>Use 4–30 seconds of clear speech. You can record a sample, import audio, or choose a recent dictation.</p>
+<button id="recordSample" type="button">Record sample</button>
+<button id="chooseVoiceFile" type="button">Choose from Files</button>
+<input id="voiceSampleFile" type="file" accept="audio/*,.m4a,.mp3,.wav,.aac,.flac,.ogg,.aif,.aiff" hidden>
+<select hidden id="sampleChoices" aria-label="Choose a saved dictation"></select>
+</div>
+<audio controls playsinline id="voicePreview" hidden></audio>
+<div id="voiceHint" role="status"></div>
+<form id="ownerSpeechForm" hidden>
+<label for="ownerVoiceText">Text to speak</label>
+<textarea id="ownerVoiceText" maxlength="1000" rows="4" required></textarea>
+<button id="ownerVoiceSend" type="submit" disabled>Make voice note</button>
+</form>
+<button id="voiceChoose" type="button" disabled>Save voice</button>
+<button id="voiceDefault" type="button" hidden>Make default</button>
+<button id="forgetSample" type="button" hidden>Remove this voice</button>
+
+</dialog>
+<dialog id="replyTrail" aria-labelledby="trailTitle">
+ <div class="top">
+  <button type="button" class="icon" id="trailOlder" aria-label="Earlier in this reply chain"><svg aria-hidden="true"><use href="/icons.svg#caret-left"/></svg></button>
+  <button type="button" class="icon" id="trailNewer" aria-label="Later in this reply chain"><svg aria-hidden="true"><use href="/icons.svg#caret-right"/></svg></button>
+  <h2 id="trailTitle">Reply chain</h2><span id="trailPosition" aria-live="polite"></span>
+  <button type="button" class="icon close" aria-label="Close reply preview"><svg aria-hidden="true"><use href="/icons.svg#x"/></svg></button>
+ </div>
+ <div id="trailBody"></div>
+</dialog>
+<dialog id="scores" aria-labelledby="scoresTitle"><div class="top"><button type="button" id="scoreBack" class="icon" aria-label="Back to conversation scores" hidden><svg><use href="/icons.svg#caret-left"/></svg></button><h2 id="scoresTitle">Conversation scores</h2><button class="icon close" aria-label="Close scores"><svg><use href="/icons.svg#x"/></svg></button></div><div id="scoreBody"></div></dialog>
+<dialog id="tableView" aria-labelledby="tableHeading"><div class="top"><h2 id="tableHeading">Table</h2><button type="button" class="icon close" aria-label="Close table"><svg><use href="/icons.svg#x"/></svg></button></div><div id="tableFull" class="tableScroll" tabindex="0"></div></dialog>
+<dialog id="activityDetail" aria-labelledby="activityTitle"><div class="top"><h2 id="activityTitle">Model activity</h2><button class="icon close" aria-label="Close"><svg><use href="/icons.svg#x"/></svg></button></div><div id="activityLines"></div></dialog>
+<dialog id="choices" aria-labelledby="choicesTitle"><div class="top"><h2 id="choicesTitle">Who answers?</h2><button class="icon close" aria-label="Close"><svg><use href="/icons.svg#x"/></svg></button></div>
+<section id="routeModes" aria-label="Automatic routing options">
+<button data-to="auto" type="button">Auto<small>By context</small></button>
+<button data-to="local" type="button">Local<small>Use local lead</small></button>
+<button data-to="cloud" type="button">Cloud<small>Use paired chat</small></button>
+</section>
+<section id="directRoutes" aria-label="Direct models"><div id="responders"></div><p id="respondersEmpty" role="status">Waiting for the model list…</p></section>
+</dialog>
+<dialog id="imageComposer" aria-labelledby="imageComposerTitle">
+<div class="top"><h2 id="imageComposerTitle">Image on Mac</h2><button type="button" class="icon close" aria-label="Close"><svg><use href="/icons.svg#x"/></svg></button></div>
+<form id="pictureForm">
+ <label for="pictureText">Describe the picture</label>
+ <textarea id="pictureText" rows="4" maxlength="1400" placeholder="What should it look like?" required></textarea>
+ <label for="pictureSource">Renderer</label>
+ <select id="pictureSource" disabled></select>
+ <div id="pictureShapes" role="group" aria-label="Image shape">
+  <button type="button" data-shape="1:1" aria-pressed="true">Square</button>
+  <button type="button" data-shape="16:9" aria-pressed="false">Wide</button>
+  <button type="button" data-shape="9:16" aria-pressed="false">Tall</button>
+ </div>
+ <small id="pictureSize"></small>
+ <p id="pictureNotice" role="status"></p>
+ <button id="pictureStart" class="primary" disabled>Create image</button>
+ <button id="pictureRefresh" type="button" hidden>Check again</button>
+</form>
+</dialog>
+<dialog id="outputGallery" aria-labelledby="galleryName"><div class="top"><h2 id="galleryName">Outputs</h2><span id="galleryCount"></span><button class="icon close" aria-label="Close outputs"><svg><use href="/icons.svg#x"/></svg></button></div><div id="outputGrid"></div></dialog>
+<dialog id="outputDetail" aria-labelledby="outputLabel"><div class="top"><h2 id="outputLabel">Output</h2><button class="icon close" aria-label="Close outputs"><svg><use href="/icons.svg#x"/></svg></button></div><div id="outputBody"></div></dialog>
+<dialog id="preferences"><div class="top"><h2>Settings</h2><button class="icon close" aria-label="Close"><svg><use href="/icons.svg#x"/></svg></button></div>
+<section id="mediaSourceSettings" aria-label="Music source">
+ <div id="mediaSourceRow"><div><span class="mediaSourceLabel">Music source</span><small id="mediaCurrentStation" hidden></small></div><div id="mediaSource" role="group" aria-label="Music source"><button id="mediaSpotify" type="button" aria-pressed="false" disabled>Spotify</button><button id="mediaWebcast" type="button" aria-pressed="false" aria-expanded="false" aria-controls="mediaStation" disabled>Webcast</button></div></div>
+ <div id="mediaStation" role="group" aria-label="Choose Webcast station" hidden><div id="mediaHandleRow"><input id="mediaHandle" type="text" placeholder="@handle" aria-label="Webcast handle" maxlength="16" autocomplete="off" autocapitalize="none" spellcheck="false" enterkeyhint="go"><button id="mediaHandleMe" type="button" data-handle="" aria-label="Fill my Webcast handle" hidden>Me</button><button id="mediaHandleSubmit" type="button" disabled>Go</button></div><div id="mediaStationMatches" role="group" aria-label="Matching stations" hidden></div></div><p id="mediaSourceStatus" role="status" hidden></p>
+</section>
+<div class="brand"><img src="/icon-40.png" width="40" height="40" alt=""><div class="wordmark"><strong>turtle-hares</strong><small id="status">Messages</small></div></div>
+<details id="pcUsage" open>
+ <summary>PC usage <span id="usageStamp" role="status">Connecting…</span></summary>
+ <div id="usageMetrics" role="group" aria-label="Resource to graph">
+  <button data-metric="0" aria-pressed="true">CPU <b>—</b><small>Processor</small></button>
+  <button data-metric="1" aria-pressed="false">RAM <b>—</b><small>Memory</small></button>
+  <button data-metric="2" aria-pressed="false">GPU <b>—</b><small>Graphics</small></button>
+  <button data-metric="3" aria-pressed="false">VRAM <b>—</b><small>GPU memory</small></button>
+ </div>
+ <div id="usageModel">Waiting for PC</div>
+ <div id="usageOptions">
+   <strong id="usageTitle">CPU history</strong>
+   <div role="group" aria-label="Usage history range">
+    <button data-hours="1" aria-pressed="true" aria-label="Past hour">1h</button>
+    <button data-hours="24" aria-pressed="false" aria-label="Past day">1d</button>
+    <button data-hours="168" aria-pressed="false" aria-label="Past week">1w</button>
+   </div>
+ </div>
+ <div id="usagePlot">
+  <span>100%</span><span>50%</span><span>0%</span>
+  <svg id="usageChart" viewBox="0 0 280 94" preserveAspectRatio="none" aria-hidden="true"></svg>
+  <input id="usageCursor" type="range" min="0" max="119" value="119" aria-label="Inspect PC usage history">
+ </div>
+ <div id="usageAxis"><span id="usageFrom">1h ago</span><span>Now</span></div>
+ <div id="usagePoint">History starts when the PC is running.</div>
+ <section id="networkUsage" aria-label="Home internet uptime">
+  <div class="networkHead"><strong>Internet uptime</strong><div role="group" aria-label="Uptime history range"><button data-net-hours="24" aria-pressed="true">1d</button><button data-net-hours="168" aria-pressed="false">1w</button></div></div>
+  <div class="networkValue"><b data-net-value>—</b><span data-net-stamp role="status">Waiting for monitor data</span></div>
+  <small data-net-coverage>Waiting for samples</small>
+  <div data-net-chart role="img" aria-label="Uptime history: green online, red unreachable, amber Turtle Hares probe failed, gray unmeasured"></div>
+  <div class="networkAxis"><span>Oldest</span><span>Now</span></div><small data-net-note>Measured on the home PC.</small>
+ </section>
+</details>
+<p id="pushState"></p>
+<button id="notify">Enable notifications</button><button id="testPush">Send a test</button>
+<label id="previewRow"><input id="preview" type="checkbox">Show text on Lock Screen</label>
+<label id="clickSetting" hidden><input id="useSwitch" type="checkbox" switch> Tactile feedback on tap</label>
+<button id="openSearch" aria-label="Find in chat"><svg><use href="/icons.svg#magnifying-glass"/></svg>Search Chat</button>
+<button id="manageVoice" type="button">My voices</button>
+<hr><label for="rateChat"><input type="checkbox" id="rateChat"> Jev message scores</label>
+<p>TypeSafe scores each eligible message together with its attached images. Only assistant scores appear in Chat. Tap a scored message for its chart or use the chart icon for conversation trends. Local turns stay out.</p>
+<p id="ratingNotice" hidden>Couldn’t sync the scoring preference. Reconnect to try again.</p>
+<hr><label for="dictateMode">Dictation</label><select id="dictateMode"><option value="browser">Browser speech recognition</option><option value="pc">Nemotron (local)</option></select>
+<div id="jarvisSettings"><label><input id="jarvisEnabled" type="checkbox" switch disabled> Hey Jarvis (PC microphone)</label><p id="jarvisStatus" role="status">Checking PC…</p><p>When enabled, your PC listens locally for “Hey Jarvis”. Only speech after the wake phrase is transcribed and sent to Chat with Auto routing. Turn this off to disable the PC microphone. No PC browser needs to be open.</p></div>
+<label><input id="inlineDictation" type="checkbox" switch> Full-screen dictation</label>
+<p id="voiceInfo">Tap the mic, speak, then tap the same spot to finish and send. Cancel keeps your earlier draft. Browser dictation may use your device provider’s speech service. Local dictation sends up to 10 minutes of encrypted audio to your PC, where the recording is archived. Streaming Nemotron runs on your configured local decoder; PC transcription is the fallback.</p>
+<button id="manageComputers">Task board computers</button>
+<button id="checkVersion">Check for updates</button>
+<button id="linkDevice"><svg><use href="/icons.svg#qr-code"/></svg>Link desktop or another device</button>
+<button id="scanAgain"><svg><use href="/icons.svg#qr-code"/></svg>Replace this device with a new one</button>
+<hr><p>Messages are encrypted between this device and your PC. The server can see timing and message sizes. Codex can see messages you share with it.</p>
+<p>Local replies need your PC awake. Codex replies need an active controller. You can send messages while either is away. Photos go to Codex.</p>
+<button id="disconnect">Disconnect this device</button>
+</dialog>
+<dialog id="confirm"><h2>Disconnect?</h2><p>This erases the relay conversation and this device’s keys. Work already shared with your PC stays there.</p><button class="quiet close">Keep connected</button><button id="forget">Disconnect and erase</button></dialog>
+</main></body></html>

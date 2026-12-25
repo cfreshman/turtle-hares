@@ -1,0 +1,78 @@
+import {machine as thMachineConfig} from '../../config/machines.mjs'
+import {proxyFeatureStream,wantsFeatureStream} from './feature-stream.mjs';
+import http from 'node:http';
+import {readFile} from 'node:fs/promises';
+import {join,dirname} from 'node:path';
+import {fileURLToPath} from 'node:url';
+import {loadDesk} from '../../messages/credentials.mjs';
+import {link} from '../../messages/link.mjs';
+import {boardKey,unpackRows} from '../../messages/public/board-data.mjs';
+import {boardAttention} from './board-attention.mjs';
+import {readAgentRoster} from './agent-roster-read.mjs';
+import {recordingArchiveSummary} from './recording-summary.mjs';
+import {iiiRSS} from './iii-rss.mjs';
+const iiiFeed=iiiRSS();
+import {readStationMessage} from './station-message-read.mjs';
+import {readStationTalk} from '../../control/station-talk-projection.mjs';
+import {rainTimers} from '../../control/rain-timers.mjs';
+import {readProviderUsage} from '../../control/provider-usage.mjs';
+const here=dirname(fileURLToPath(import.meta.url)),local=join(process.env.LOCALAPPDATA||'','OrbitLocal'),base='http://127.0.0.1:18772';
+let attention={value:null,at:0,error:true};
+async function poll(){
+ try{const desk=await loadDesk(local);if(!desk)throw Error();const p=link(thMachineConfig.hubOrigin);const r=await p('board-read',{},desk.token,AbortSignal.timeout(8000));const b=await unpackRows(await boardKey(desk.token),r.rows);attention={value:boardAttention(b),at:Date.now(),error:false}}
+ catch{attention={...attention,error:true}}finally{setTimeout(poll,60000).unref()}
+}
+poll();
+let agents={value:null,at:0,error:true};async function roster(){try{agents={value:await readAgentRoster(),at:Date.now(),error:false}}catch{agents={...agents,error:true}}finally{setTimeout(roster,10000).unref()}}roster();
+let providerUsage=null;async function providerPoll(){try{providerUsage=await readProviderUsage()}catch{}finally{setTimeout(providerPoll,120000).unref()}}void providerPoll();
+let recordings={value:null,at:0,error:true};function recordingPoll(){try{recordings={value:recordingArchiveSummary(local),at:Date.now(),error:false}}catch{recordings={...recordings,error:true}}}recordingPoll();setInterval(recordingPoll,60000).unref();
+const sources=new Map([['/','index.html'],['/station.css','station.css'],['/station.js','station.js'],['/ambient-viz.js','ambient-viz.js']]);
+const mimes={'index.html':'text/html; charset=utf-8','station.css':'text/css; charset=utf-8','station.js':'text/javascript; charset=utf-8','ambient-viz.js':'text/javascript; charset=utf-8'};
+let currentTalk=null,talkPollBusy=false,observedAcceptance=0;
+async function pollCurrentTalk(){
+ if(talkPollBusy)return;talkPollBusy=true;
+ try{
+  // Local accepted receipt projection only. No additional Rain request unless
+  // a current projection actually exists; ordinary audio proxy is unchanged.
+  const accepted=await readStationTalk(local,[],0);
+  if(!accepted){currentTalk=null;return}
+  if(accepted.at!==observedAcceptance){currentTalk=accepted;observedAcceptance=accepted.at;}
+  const observedAt=Date.now(),result=await rainTimers({op:'list'});
+  if(!Array.isArray(result.timers))throw Error('Receipt list unavailable');
+  currentTalk=await readStationTalk(local,result.timers,observedAt);
+ }catch{currentTalk=null}finally{talkPollBusy=false}
+}
+void pollCurrentTalk();setInterval(pollCurrentTalk,1500).unref();
+// Existing browser audio-status polling sees a newly submitted exact local
+// projection immediately; no additional Rain poll or waiting for slow SSH.
+function mergeTalkProjection(observed,localProjection){
+ const entries=x=>[x,...(Array.isArray(x?.queue)?x.queue:[])].filter(t=>t&&typeof t.id==='string'&&['pending','firing'].includes(t.state));
+ const local=entries(localProjection),known=new Map(entries(observed).map(t=>[t.id,t]));
+ const rows=local.map(t=>known.get(t.id)||t).sort((a,b)=>(a.state==='firing'?0:1)-(b.state==='firing'?0:1)||(a.startedAt??a.at)-(b.startedAt??b.at));
+ const failedIds=Array.isArray(observed?.failedIds)?observed.failedIds:[],primary=rows[0];
+ return primary?{...primary,queue:rows.slice(1),failedIds}:failedIds.length?{queue:[],failedIds}:null
+}
+
+const shared=new Set(['/api/audio','/api/features','/ambient.png','/particle.vert','/particle.frag','/font-sans.woff2','/font-mono.ttf','/logo.svg']);
+http.createServer(async(req,res)=>{
+ if(req.method!=='GET'){res.writeHead(405);res.end();return}
+ try{const u=new URL(req.url,'http://127.0.0.1');let data,type;
+ if(u.pathname==='/solar-granulation.mp4'){
+ const video=await readFile(join(here,'solar-granulation.mp4'));const range=req.headers.range;let start=0,end=video.length-1;
+ if(range){const m=/^bytes=(\d+)-(\d*)$/.exec(range);if(!m){res.writeHead(416,{'Content-Range':'bytes */'+video.length});res.end();return}start=Number(m[1]);end=m[2]?Math.min(Number(m[2]),end):end;if(start>end||start>=video.length){res.writeHead(416,{'Content-Range':'bytes */'+video.length});res.end();return}}
+ const part=video.subarray(start,end+1),headers={'Content-Type':'video/mp4','Content-Length':part.length,'Accept-Ranges':'bytes','Cache-Control':'public,max-age=86400','X-Content-Type-Options':'nosniff'};if(range)headers['Content-Range']='bytes '+start+'-'+end+'/'+video.length;res.writeHead(range?206:200,headers);res.end(part);return
+ }
+ else if(u.pathname==='/api/iii'){const entry=iiiFeed();data=Buffer.from(JSON.stringify(entry));type='application/json'}
+ else if(sources.has(u.pathname)){const f=sources.get(u.pathname);data=await readFile(join(here,f));type=mimes[f]}
+ else if(u.pathname==='/api/status'){const r=await fetch(base+'/api/status',{redirect:'error',signal:AbortSignal.timeout(4000)});if(!r.ok)throw Error();const j=await r.json();if(j.board?.value)j.board.value.oldest=attention.value;j.boardAttention={at:attention.at,error:attention.error};j.agents=agents;j.providerUsage=providerUsage;j.recordings=recordings;j.stationMessage={value:await readStationMessage(local),at:Date.now(),error:false};data=Buffer.from(JSON.stringify(j));type='application/json'}
+ else if(u.pathname==='/api/features'&&wantsFeatureStream(req)){proxyFeatureStream(res);return}
+else if(u.pathname==='/api/audio'){
+ const r=await fetch(base+'/api/audio',{redirect:'error',signal:AbortSignal.timeout(4000)});if(!r.ok)throw Error();
+ const j=await r.json();j.stationTalk=mergeTalkProjection(currentTalk,await readStationTalk(local,[],0));data=Buffer.from(JSON.stringify(j));type='application/json';
+ }
+ else if(shared.has(u.pathname)||/^\/three\/[A-Za-z0-9_./-]+\.js$/.test(u.pathname)&&!u.pathname.includes('..')){
+ const r=await fetch(base+u.pathname+(u.pathname==='/ambient.png'?u.search:''),{redirect:'error',signal:AbortSignal.timeout(4000)});if(!r.ok){res.writeHead(r.status);res.end();return};data=Buffer.from(await r.arrayBuffer());type=r.headers.get('content-type')||'application/octet-stream'}
+ else{res.writeHead(404);res.end();return}
+ res.writeHead(200,{'Content-Type':type,'Content-Length':data.length,'Cache-Control':'no-store','X-Content-Type-Options':'nosniff','Content-Security-Policy':"default-src 'none'; script-src 'self' 'unsafe-inline'; style-src 'self'; font-src 'self'; media-src 'self'; img-src 'self' data: http: https:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'"});res.end(data)
+ }catch{res.writeHead(503);res.end()}
+}).listen(18773,'127.0.0.1',()=>console.log('Station experimental preview only'));

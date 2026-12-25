@@ -1,0 +1,1 @@
+Create an original artwork in SVG. Good color theory is a requisite: use color intentionally, with thoughtful relationships, contrast, and visual harmony. Return only a complete, static, self-contained SVG with a pure black background. No scripts, animation, external resources or style blocks/attributes.
