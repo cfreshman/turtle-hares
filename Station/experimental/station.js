@@ -201,10 +201,10 @@ function displayCharts(d){
  const source=projectedSignals(d);
  const list=$('events');list.replaceChildren(...source.slice(0,5).map(e=>{let row=document.createElement('div');row.className='event '+(e.level||'neutral');let t=document.createElement('time');t.textContent=ttime(e.at);let title=document.createElement('strong');title.textContent=e.title;let detail=document.createElement('span');detail.textContent=e.detail;row.append(t,title,detail);return row}))
  if(m){txt('host',m.host.toUpperCase());let hours=Math.floor(m.uptime/3600),days=Math.floor(hours/24);txt('uptime',(days?days+'d ':'')+(hours%24)+'h')}
- for(const l of ['C','D','E']){
-  const x=d.disk?.value?.[l],id=l.toLowerCase(),known=Number.isFinite(x?.free)&&Number.isFinite(x?.total)&&x.total>0&&x.free>=0&&x.free<=x.total;
+ for(const l of ['C','D','E','Rain']){
+  const source=l==='Rain'?d.rainStorage:d.disk,x=l==='Rain'?source?.value:source?.value?.[l],id=l.toLowerCase(),known=Number.isFinite(x?.free)&&Number.isFinite(x?.total)&&x.total>0&&x.free>=0&&x.free<=x.total;
   rail(id+'-fill',known?(1-x.free/x.total)*100:0);
-  txt(id+'-free',known?(x.free>2**40?(x.free/2**40).toFixed(1)+' TiB':Math.round(x.free/2**30)+' GiB')+' free'+(fresh(d.disk,45000)?'':' · stale'):'Unavailable');
+  txt(id+'-free',known?(x.free>2**40?(x.free/2**40).toFixed(1)+' TiB':Math.round(x.free/2**30)+' GiB')+' free'+(fresh(source,l==='Rain'?180000:45000)?'':' · stale'):'Unavailable');
   $(id+'-free').title=known?Math.round(x.free/2**30)+' GiB free of '+Math.round(x.total/2**30)+' GiB · '+Math.round((1-x.free/x.total)*100)+'% used':'Disk telemetry unavailable';
  }
 
@@ -296,8 +296,8 @@ function openDetail(kind,trigger){
  }else if(kind==='weather'){
    heading.textContent='Providence · National Weather Service';const v=d.weather?.value;if(v){line('Observed temperature',Number.isFinite(v.current)?v.current+'°F':'Unavailable','Observation '+ago(v.observedAt)+' · '+(v.description||''));for(const p of v.periods)line(ttime(p.at),p.temp+'° '+p.unit,p.desc+(Number.isFinite(p.rain)?' · '+p.rain+'% precipitation':''));line('Source refresh',ago(d.weather.at),'Official NWS forecast / station observation')}else note('NWS data currently unavailable.')
  }else{
-   heading.textContent='Storage';for(const drive of ['C','D','E']){const v=d.disk?.value?.[drive];line(drive+': free space',v?(v.free/2**30).toFixed(1)+' GiB':'Unavailable',v?(v.total/2**30).toFixed(1)+' GiB total · '+fmt(100*v.free/v.total)+'% free':null)}
-   if(d.recordings?.value)line('Archived recordings',Number.isFinite(d.recordings.value.seconds)?(d.recordings.value.durationKnown?(d.recordings.value.seconds/3600).toFixed(2):'≥ '+(Math.floor(d.recordings.value.seconds/36)/100).toFixed(2))+' h':'Duration unavailable',String(d.recordings.value.known??0)+' / '+d.recordings.value.count+' records with verified indexed duration; unindexed records are not estimated.');line('Disk reading',ago(d.disk?.at))
+   heading.textContent='Storage';for(const drive of ['C','D','E','Rain']){const source=drive==='Rain'?d.rainStorage:d.disk,v=drive==='Rain'?source?.value:source?.value?.[drive];line(drive+': free space',v?(v.free/2**30).toFixed(1)+' GiB':'Unavailable',v?(v.total/2**30).toFixed(1)+' GiB total · '+fmt(100*v.free/v.total)+'% free'+(fresh(source,drive==='Rain'?180000:45000)?'':' · stale'):null)}
+   if(d.recordings?.value)line('Archived recordings',Number.isFinite(d.recordings.value.seconds)?(d.recordings.value.durationKnown?(d.recordings.value.seconds/3600).toFixed(2):'≥ '+(Math.floor(d.recordings.value.seconds/36)/100).toFixed(2))+' h':'Duration unavailable',String(d.recordings.value.known??0)+' / '+d.recordings.value.count+' records with verified indexed duration; unindexed records are not estimated.');line('Disk reading',ago(d.disk?.at));line('Rain disk reading',ago(d.rainStorage?.at))
  }
  dlg.showModal();wakeCursor();close.focus();
 }

@@ -23,6 +23,7 @@ import {rainTimers} from '../../control/rain-timers.mjs';
 import {readProviderUsage} from '../../control/provider-usage.mjs';
 import {readStationMain} from './station-main-read.mjs';
 import {makeStationKiosk3d} from './station-kiosk3d-read.mjs';
+import {readRainStorage} from './rain-storage-read.mjs';
 const kiosk3d=makeStationKiosk3d();
 const here=dirname(fileURLToPath(import.meta.url)),local=join(process.env.LOCALAPPDATA||'','OrbitLocal'),base='http://127.0.0.1:18772';
 let attention={value:null,at:0,error:true};
@@ -31,6 +32,7 @@ async function poll(){
  catch{attention={...attention,error:true}}finally{setTimeout(poll,60000).unref()}
 }
 poll();
+let rainStorage={value:null,at:0,error:true};async function rainStoragePoll(){try{rainStorage={value:await readRainStorage(),at:Date.now(),error:false}}catch{rainStorage={...rainStorage,error:true}}finally{setTimeout(rainStoragePoll,60000).unref()}}void rainStoragePoll();
 let agents={value:null,at:0,error:true};async function roster(){try{agents={value:await readAgentRoster(),at:Date.now(),error:false}}catch{agents={...agents,error:true}}finally{setTimeout(roster,10000).unref()}}roster();
 let providerUsage=null;async function providerPoll(){try{providerUsage=await readProviderUsage()}catch{}finally{setTimeout(providerPoll,120000).unref()}}void providerPoll();
 let recordings={value:null,at:0,error:true};function recordingPoll(){try{recordings={value:recordingArchiveSummary(local),at:Date.now(),error:false}}catch{recordings={...recordings,error:true}}}recordingPoll();setInterval(recordingPoll,60000).unref();
@@ -111,7 +113,7 @@ http.createServer(async(req,res)=>{
  else if(u.pathname==='/api/main-table'){data=Buffer.from(JSON.stringify(await readStationMain(local)));type='application/json'}
  else if(u.pathname.startsWith('/companion/')&&companionFiles.has(u.pathname.slice(11))){const file=u.pathname.slice(11);data=await readFile(join(here,'../../messages/site/public',file));type=companionFiles.get(file)}
  else if(sources.has(u.pathname)){const f=sources.get(u.pathname);data=await readFile(join(here,f));type=mimes[f]}
- else if(u.pathname==='/api/status'){const r=await fetch(base+'/api/status',{redirect:'error',signal:AbortSignal.timeout(4000)});if(!r.ok)throw Error();const j=await r.json();if(j.board?.value)j.board.value.oldest=attention.value;j.boardAttention={at:attention.at,error:attention.error};j.agents=agents;j.providerUsage=providerUsage;j.recordings=recordings;j.stationMessage={value:await readStationMessage(local),at:Date.now(),error:false};try{j.stationReports=await readStationReports(local)}catch{j.stationReports=[]}try{j.stationSignals=await readStationSignals(local)}catch{j.stationSignals=[]}data=Buffer.from(JSON.stringify(j));type='application/json'}
+ else if(u.pathname==='/api/status'){const r=await fetch(base+'/api/status',{redirect:'error',signal:AbortSignal.timeout(4000)});if(!r.ok)throw Error();const j=await r.json();if(j.board?.value)j.board.value.oldest=attention.value;j.boardAttention={at:attention.at,error:attention.error};j.agents=agents;j.providerUsage=providerUsage;j.recordings=recordings;j.rainStorage=rainStorage;j.stationMessage={value:await readStationMessage(local),at:Date.now(),error:false};try{j.stationReports=await readStationReports(local)}catch{j.stationReports=[]}try{j.stationSignals=await readStationSignals(local)}catch{j.stationSignals=[]}data=Buffer.from(JSON.stringify(j));type='application/json'}
  else if(u.pathname==='/api/features'&&wantsFeatureStream(req)){proxyFeatureStream(res);return}
 else if(u.pathname==='/api/audio'){
  const r=await fetch(base+'/api/audio',{redirect:'error',signal:AbortSignal.timeout(4000)});if(!r.ok)throw Error();
