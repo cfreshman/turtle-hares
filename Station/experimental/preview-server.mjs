@@ -1,6 +1,9 @@
 import {machine as thMachineConfig} from '../../config/machines.mjs'
 import {proxyFeatureStream,wantsFeatureStream} from './feature-stream.mjs';
 import http from 'node:http';
+import {createStationWebcastMarkers} from '../../control/station-webcast-markers.mjs';
+import {rainNowPlaying} from '../../control/rain-now-playing.mjs';
+import {createRainStream} from '../../control/rain-stream.mjs';
 import {readFile,open} from 'node:fs/promises';
 import {join,dirname} from 'node:path';
 import {fileURLToPath} from 'node:url';
@@ -62,7 +65,10 @@ async function readGlimmerEvents(){
 }
 
 const shared=new Set(['/api/audio','/api/features','/ambient.png','/particle.vert','/particle.frag','/font-sans.woff2','/font-mono.ttf','/logo.svg']);
+const markerMediaStream=createRainStream();
+const markerMedia=createStationWebcastMarkers({control:(action,value)=>rainNowPlaying(action,value,{stream:markerMediaStream}),awake:async()=>{try{const h=JSON.parse(await readFile(join(local,'hibernate-controller.json'),'utf8'));return h.enabled===false}catch(error){return error.code==='ENOENT'}}});
 http.createServer(async(req,res)=>{
+ if(await markerMedia.handler(req,res))return;
  if(req.method!=='GET'){res.writeHead(405);res.end();return}
  try{const u=new URL(req.url,'http://127.0.0.1');let data,type;
  if(u.pathname==='/solar-granulation.mp4'){
