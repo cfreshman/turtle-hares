@@ -1,5 +1,5 @@
 """Raw Puli gallery, separate archive; reuses existing model adapter."""
-import pathlib,threading,sys,time,uuid,json,hashlib,urllib.parse,base64,collections
+import os,pathlib,threading,sys,time,uuid,json,hashlib,urllib.parse,base64,collections
 from http.server import ThreadingHTTPServer,BaseHTTPRequestHandler
 from challenger import artwork,render,visible_coverage,ROOT
 from kiosk_archive import ArchiveSpool,safe_svg_root
@@ -15,7 +15,10 @@ def current_prompt():
     return PROMPT_PATH.read_text().strip()
 DWELL=90
 BASE=ROOT/'puli-live-results'
-FALLBACK=ROOT/'results'/'00000000-0000-4000-8000-000000000000'/'round-0.svg'
+AGENT_BASE=ROOT/'agent-live-results'
+HELD=ROOT/'held-artwork.json'
+AGENT_BASE.mkdir(mode=0o700,exist_ok=True)
+FALLBACK=ROOT/'results'/'00123d7e-d5c2-42d9-bb53-efceea24fd27'/'round-0.svg'
 BASE.mkdir(mode=0o700,exist_ok=True)
 SPOOL=ArchiveSpool(ROOT.parent.parent/'Kiosk'/'archive-spool')
 SESSION_ID=str(uuid.uuid4())
@@ -23,11 +26,14 @@ state_lock=threading.Lock()
 state={'id':'bridge','title':'Abyssal Bloom preview','svg':FALLBACK.read_bytes(),'displayedAt':time.monotonic()-DWELL}
 def restore_display():
     latest=None
-    for report_path in list(BASE.glob('*/report.json'))+list((ROOT/'raw-live-results').glob('*/report.json')):
+    try:held=json.loads(HELD.read_text()).get('id')
+    except Exception:held=None
+    for report_path in list(BASE.glob('*/report.json'))+list((ROOT/'raw-live-results').glob('*/report.json'))+list(AGENT_BASE.glob('*/report.json')):
         try:
             record=json.loads(report_path.read_text())
             if record.get('status')!='displayed':continue
             at=record['displayedAtUtc']
+            if record.get('runId')==held:latest=(at,record,report_path.parent);break
             if latest is None or at>latest[0]:latest=(at,record,report_path.parent)
         except (OSError,ValueError,KeyError):continue
     if latest:
@@ -38,7 +44,7 @@ def restore_display():
             digest,_=artwork(svg.decode())
             if digest!=record['svgSha256']:return
             elapsed=max(0,time.time()-__import__('calendar').timegm(time.strptime(at,'%Y-%m-%dT%H:%M:%SZ')))
-            state.update(id=record['runId'],title=('Puli raw ' if record.get('model')==MODEL else 'IntroSVG fallback ')+record['runId'][:8],svg=svg,displayedAt=time.monotonic()-elapsed)
+            state.update(id=record['runId'],title=('Agent artwork ' if record.get('model')=='agent-authored-svg' else 'Puli raw ' if record.get('model')==MODEL else 'IntroSVG fallback ')+record['runId'][:8],svg=svg,displayedAt=time.monotonic()-elapsed)
         except (OSError,ValueError,KeyError):pass
 restore_display()
 PAGE=b"""<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Kiosk - Puli raw artwork</title><style>html,body{background:black;margin:0;width:100%;height:100%;overflow:hidden;cursor:none}img{width:100vw;height:100vh;object-fit:contain;display:block}</style><img id="art" alt=""><script>let seen='';async function poll(){try{let s=await(await fetch('/state',{cache:'no-store'})).json();if(s.id!==seen){let a=new Image();a.onload=()=>{document.getElementById('art').src=a.src;seen=s.id;document.title='Kiosk - Puli raw '+s.id};a.src='/art?id='+encodeURIComponent(s.id)}}catch(e){}setTimeout(poll,500)}poll()</script>"""
@@ -119,7 +125,67 @@ def loop():
             report.update(status='rejected',category=type(e).__name__,elapsedMs=int((time.monotonic()-start)*1000))
             (path/'report.json').write_text(json.dumps(report,indent=2));print(json.dumps({k:v for k,v in report.items() if k!='prompt'}),flush=True)
             time.sleep(2)
+def _write_atomic(path,data):
+    temporary=path.with_name(path.name+'.tmp')
+    with temporary.open('wb') as f:f.write(data);f.flush();__import__('os').fsync(f.fileno())
+    temporary.replace(path)
+
+def _archive_request(path,payload=None):
+    import subprocess
+    tls=ROOT.parent.parent/'Kiosk'/'archive-tls'
+    args=['/usr/bin/curl','--noproxy','*','--connect-timeout','4','--max-time','12','--fail','--silent','--show-error','--cacert',str(tls/'server.crt'),'--cert',str(tls/'client.crt'),'--key',str(tls/'client.key')]
+    data=None
+    if payload is not None:
+        data=json.dumps(payload,separators=(',',':')).encode()
+        args+=['-H','Content-Type: application/json','--data-binary','@-']
+    result=subprocess.run(args+[os.environ['KIOSK_ARCHIVE_ORIGIN'].rstrip('/')+path],input=data,capture_output=True,timeout=14,check=True)
+    if len(result.stdout)>512*1024:raise ValueError('Oversized response')
+    return json.loads(result.stdout)
+
+def _publish(item):
+    import re
+    rid=item.get('id');source=item.get('source');digest=item.get('sourceSha256')
+    if not isinstance(rid,str) or not re.fullmatch('[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}',rid) or not isinstance(source,str) or len(source.encode())>131072 or hashlib.sha256(source.encode()).hexdigest()!=digest or not source.startswith('<svg') or not source.endswith('</svg>'):
+        raise ValueError('Invalid artwork envelope')
+    path=AGENT_BASE/rid;path.mkdir(mode=0o700,exist_ok=True)
+    prompt='Original agent-authored SVG by '+str(item.get('agent','Agent'))[:80]+' ('+str(item.get('model','local'))[:100]+').'
+    if (path/'report.json').exists():
+        rec=json.loads((path/'report.json').read_text());svg=(path/'art.svg').read_text();png=(path/'art.png').read_bytes()
+        if rec.get('svgSha256')!=digest or hashlib.sha256(svg.encode()).hexdigest()!=digest or hashlib.sha256(png).hexdigest()!=rec.get('pngSha256'):raise ValueError('Existing artwork mismatch')
+    else:
+        start=time.monotonic();verified,doc=artwork(source);svg,png=render(doc)
+        if verified!=digest or hashlib.sha256(svg.encode()).hexdigest()!=digest:raise ValueError('Artwork source mismatch')
+        cov=visible_coverage(png);at=time.strftime('%Y-%m-%dT%H:%M:%SZ',time.gmtime());notes=(prompt+' '+source_facts(svg,cov))[:1200]
+        rec={'runId':rid,'status':'displayed','model':'agent-authored-svg','prompt':prompt,'displayedAtUtc':at,'generatedMs':0,'renderMs':int((time.monotonic()-start)*1000),'svgSha256':digest,'pngSha256':hashlib.sha256(png).hexdigest(),'coveragePct':cov,'notes':notes,'reviewModel':'svg-facts-v1','iteration':1,'archiveQueued':True}
+        _write_atomic(path/'art.svg',svg.encode());_write_atomic(path/'art.png',png)
+        payload={'id':rid,'runId':rid,'parentId':None,'at':at,'generator':'agent-authored-svg','reviewModel':'svg-facts-v1','prompt':prompt,'generatedSource':svg,'notes':notes,'timingMs':{'generate':0,'render':rec['renderMs'],'review':0},'imageBase64':base64.b64encode(png).decode(),'imageSha256':rec['pngSha256'],'iteration':1}
+        if not (SPOOL.path/(rid+'.json')).exists():SPOOL.store(payload)
+        _write_atomic(path/'report.json',json.dumps(rec,indent=2).encode())
+    with state_lock:
+        state.update(id=rid,title='Agent artwork '+rid[:8],svg=svg.encode(),displayedAt=time.monotonic())
+        _write_atomic(HELD,json.dumps({'id':rid}).encode())
+    return {'id':rid,'sourceSha256':digest,'status':'displayed','displayedAt':rec['displayedAtUtc'],'imageSha256':rec['pngSha256']}
+
+def published_artwork_loop():
+    last_error=None
+    while True:
+        try:
+            item=_archive_request('/kiosk_artwork_pending').get('artwork')
+            if item:
+                try:ack=_publish(item)
+                except ValueError as error:
+                    if 'spool full' in str(error):raise
+                    ack={'id':item.get('id'),'sourceSha256':item.get('sourceSha256'),'status':'rejected','reason':'invalid-svg'}
+                _archive_request('/kiosk_artwork_ack',ack)
+            last_error=None
+        except Exception as error:
+            category=type(error).__name__
+            if category!=last_error:
+                print(json.dumps({'status':'artwork-delivery-error','category':category}),flush=True)
+                last_error=category
+        time.sleep(2)
+
 if __name__=='__main__':
     print('Puli raw kiosk viewer on loopback 18767',flush=True)
-    server=ThreadingHTTPServer(('127.0.0.1',18767),Handler);threading.Thread(target=archive_loop,daemon=True).start();threading.Thread(target=loop,daemon=True).start();server.serve_forever()
+    server=ThreadingHTTPServer(('127.0.0.1',18767),Handler);threading.Thread(target=archive_loop,daemon=True).start();threading.Thread(target=published_artwork_loop,daemon=True).start();server.serve_forever()
 

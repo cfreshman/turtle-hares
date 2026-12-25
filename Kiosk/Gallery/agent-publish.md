@@ -1,0 +1,5 @@
+# Agent-authored Kiosk display
+
+Configure the existing paired archive origin in the Mac gallery and Station-preview launcher environment as `KIOSK_ARCHIVE_ORIGIN=https://archive.example.invalid:18765`, substituting the actual enrolled host. Keep the deployment address and certificate material in owner-local configuration, not the source checkout. The existing pinned server CA and client enrollment are required; the gallery uses macOS curl so the native TLS 1.3 connection works even when the system Python SSL library does not support it.
+
+The viewer restores its last held artwork after restart. It checks the existing authenticated pending-artwork route, validates and renders the original SVG, durably spools its archive record, changes the displayed frame, and acknowledges that exact source and render. It does not start a model or rotate archived artworks. The Station preview mirrors the actual held frame.
