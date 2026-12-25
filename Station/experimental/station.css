@@ -853,3 +853,12 @@ html[data-crt="off"][data-crt-progress]::after{
 .station-main-view .tableDisplay .tableDisplayActions .tableRound svg{display:block;width:24px;height:24px}
 .station-main-view .tableDisplay .tableDisplayActions .tableRound:hover{background:#00000012}
 @media(max-width:600px){.station-main-view .tableDisplay .tablePaper{padding:30px 24px 24px}}
+
+/* Kiosk-3D occupies the existing reactive-square slot only while idle. */
+#art-frame[data-kiosk3d=true] #station-kiosk3d-canvas{display:block;pointer-events:none}
+#art-frame[data-kiosk3d=true] #ambient-art,#art-frame[data-kiosk3d=true] #art-empty,#art-frame[data-kiosk3d=true] #ambient-canvas{visibility:hidden}
+html[data-kiosk3d=true] .output>.art-meta,html[data-kiosk3d=true] .output>.section-title{visibility:hidden}
+@media(min-width:1800px) and (min-height:1040px){
+ html[data-kiosk3d=true]:not([data-mode=music]) .output-right{grid-template-rows:var(--square) minmax(0,1fr)}
+ html[data-kiosk3d=true]:not([data-mode=music]) .output .art-frame{height:var(--square);width:var(--square);aspect-ratio:1}
+}

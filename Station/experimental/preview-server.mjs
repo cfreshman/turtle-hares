@@ -22,6 +22,8 @@ import {readStationTalk} from '../../control/station-talk-projection.mjs';
 import {rainTimers} from '../../control/rain-timers.mjs';
 import {readProviderUsage} from '../../control/provider-usage.mjs';
 import {readStationMain} from './station-main-read.mjs';
+import {makeStationKiosk3d} from './station-kiosk3d-read.mjs';
+const kiosk3d=makeStationKiosk3d();
 const here=dirname(fileURLToPath(import.meta.url)),local=join(process.env.LOCALAPPDATA||'','OrbitLocal'),base='http://127.0.0.1:18772';
 let attention={value:null,at:0,error:true};
 async function poll(){
@@ -32,8 +34,8 @@ poll();
 let agents={value:null,at:0,error:true};async function roster(){try{agents={value:await readAgentRoster(),at:Date.now(),error:false}}catch{agents={...agents,error:true}}finally{setTimeout(roster,10000).unref()}}roster();
 let providerUsage=null;async function providerPoll(){try{providerUsage=await readProviderUsage()}catch{}finally{setTimeout(providerPoll,120000).unref()}}void providerPoll();
 let recordings={value:null,at:0,error:true};function recordingPoll(){try{recordings={value:recordingArchiveSummary(local),at:Date.now(),error:false}}catch{recordings={...recordings,error:true}}}recordingPoll();setInterval(recordingPoll,60000).unref();
-const sources=new Map([['/','index.html'],['/station.css','station.css'],['/station.js','station.js'],['/ambient-viz.js','ambient-viz.js'],['/station-main-view.mjs','station-main-view.mjs']]);
-const mimes={'index.html':'text/html; charset=utf-8','station.css':'text/css; charset=utf-8','station.js':'text/javascript; charset=utf-8','ambient-viz.js':'text/javascript; charset=utf-8','station-main-view.mjs':'text/javascript; charset=utf-8'};
+const sources=new Map([['/','index.html'],['/station.css','station.css'],['/station.js','station.js'],['/ambient-viz.js','ambient-viz.js'],['/station-main-view.mjs','station-main-view.mjs'],['/station-kiosk3d.mjs','station-kiosk3d.mjs']]);
+const mimes={'index.html':'text/html; charset=utf-8','station.css':'text/css; charset=utf-8','station.js':'text/javascript; charset=utf-8','ambient-viz.js':'text/javascript; charset=utf-8','station-main-view.mjs':'text/javascript; charset=utf-8','station-kiosk3d.mjs':'text/javascript; charset=utf-8'};
 const companionFiles=new Map([['table-pane.css','text/css; charset=utf-8'],['table-pane.mjs','text/javascript; charset=utf-8'],['table-data.mjs','text/javascript; charset=utf-8'],['deployment-profile.mjs','text/javascript; charset=utf-8']]);
 let currentTalk=null,talkPollBusy=false,observedAcceptance=0;
 async function pollCurrentTalk(){
@@ -103,6 +105,9 @@ http.createServer(async(req,res)=>{
  }
  else if(u.pathname==='/api/glimmer'){data=Buffer.from(JSON.stringify(await readStationEvents()));type='application/json'}
  else if(u.pathname==='/api/iii'){const entry=iiiFeed();data=Buffer.from(JSON.stringify(entry));type='application/json'}
+ else if(u.pathname==='/api/kiosk3d/current'){data=Buffer.from(JSON.stringify(await kiosk3d.current()));type='application/json'}
+ else if(u.pathname==='/api/kiosk3d/model'){data=await kiosk3d.model(u.searchParams.get('id'),u.searchParams.get('sha'));if(!data){res.writeHead(404);res.end();return}type='model/gltf-binary'}
+ else if(u.pathname==='/kiosk3d-viewer.mjs'){data=await readFile(join(here,'../../KioskArchive/kiosk3d-viewer.mjs'));type='text/javascript; charset=utf-8'}
  else if(u.pathname==='/api/main-table'){data=Buffer.from(JSON.stringify(await readStationMain(local)));type='application/json'}
  else if(u.pathname.startsWith('/companion/')&&companionFiles.has(u.pathname.slice(11))){const file=u.pathname.slice(11);data=await readFile(join(here,'../../messages/site/public',file));type=companionFiles.get(file)}
  else if(sources.has(u.pathname)){const f=sources.get(u.pathname);data=await readFile(join(here,f));type=mimes[f]}
@@ -116,6 +121,6 @@ else if(u.pathname==='/api/audio'){
  const r=await fetch(base+u.pathname+(u.pathname==='/ambient.png'?u.search:''),{redirect:'error',signal:AbortSignal.timeout(4000)});if(!r.ok){res.writeHead(r.status);res.end();return};data=Buffer.from(await r.arrayBuffer());type=r.headers.get('content-type')||'application/octet-stream'}
  else{res.writeHead(404);res.end();return}
  if(u.pathname==='/')console.log('[station-page] '+Date.now());
- res.writeHead(200,{'Content-Type':type,'Content-Length':data.length,'Cache-Control':'no-store','X-Content-Type-Options':'nosniff','Content-Security-Policy':"default-src 'none'; script-src 'self' 'unsafe-inline'; style-src 'self'; font-src 'self'; media-src 'self'; img-src 'self' data: http: https:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'"});res.end(data)
+ res.writeHead(200,{'Content-Type':type,'Content-Length':data.length,'Cache-Control':'no-store','X-Content-Type-Options':'nosniff','Content-Security-Policy':"default-src 'none'; script-src 'self' 'unsafe-inline'; style-src 'self'; font-src 'self'; media-src 'self'; img-src 'self' data: blob: http: https:; connect-src 'self' blob:; frame-ancestors 'none'; base-uri 'none'"});res.end(data)
  }catch{res.writeHead(503);res.end()}
 }).listen(18773,'127.0.0.1',()=>console.log('Station experimental preview only'));
