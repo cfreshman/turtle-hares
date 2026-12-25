@@ -1,5 +1,5 @@
 /** Fixed public III RSS URL (Unspam off), bounded in-memory cache, no link following. */
-const URL='https://iii.social/rss.xml?unspam=0',MAX=256*1024,INTERVAL=300000;
+const URL='https://iii.social/rss.xml?unspam=0',MAX=256*1024,INTERVAL=30000;
 // Official III only supplies references; these are never fetched by the relay.
 export function iiiImageReference(value){
  if(typeof value!=='string'||value.length>1200||/[\x00-\x20\x7f\\]/.test(value)||!/^https?:\/\//i.test(value))return null;
