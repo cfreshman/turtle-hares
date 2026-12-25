@@ -1,0 +1,44 @@
+import {createTablePane} from '/companion/table-pane.mjs'
+import {occupiedBounds,cameraOrigin} from '/companion/table-data.mjs'
+
+const eye=document.getElementById('station-eye'),map=document.getElementById('station-map')
+const dashboard=document.querySelector('.body-grid'),panel=document.querySelector('.station-main-view'),host=document.getElementById('station-main-host')
+if(eye&&map&&dashboard&&panel&&host){
+ let pane=null,snapshot=null,camera=null,visible=false,timer=null,reading=false
+ function initialCamera(){
+  if(camera)return camera
+  const bounds=occupiedBounds(snapshot?.items||[])
+  if(!bounds)return cameraOrigin(host.clientWidth)
+  const w=Math.max(1,bounds.x2-bounds.x1),h=Math.max(1,bounds.y2-bounds.y1)
+  return {x:(bounds.x1+bounds.x2)/2,y:(bounds.y1+bounds.y2)/2,
+   scale:Math.max(.12,Math.min(1.1,(host.clientWidth-112)/w,(host.clientHeight-120)/h))}
+ }
+ async function readSnapshot(){
+  const r=await fetch('/api/main-table',{cache:'no-store',signal:AbortSignal.timeout(25000)})
+  if(!r.ok)throw Error('Main table unavailable')
+  snapshot=await r.json()
+  return snapshot
+ }
+ function cancel(){if(timer!==null){clearTimeout(timer);timer=null}}
+ async function refresh(){
+  if(reading||!visible||document.documentElement.dataset.crtSuspended==='true')return
+  reading=true
+  try{await pane.refresh()}finally{
+   reading=false
+   if(visible&&document.documentElement.dataset.crtSuspended!=='true')timer=setTimeout(()=>{timer=null;void refresh()},30000)
+  }
+ }
+ function switchView(showMap){
+  if(visible===showMap)return
+  visible=showMap;cancel();dashboard.hidden=showMap;panel.hidden=!showMap
+  map.setAttribute('aria-pressed',String(showMap));eye.setAttribute('aria-pressed',String(!showMap))
+  if(!showMap)return
+  if(!pane)pane=createTablePane({host,readSnapshot,loadCamera:initialCamera,saveCamera:(_id,value)=>{camera=value}})
+  void refresh()
+ }
+ eye.addEventListener('click',()=>switchView(false));map.addEventListener('click',()=>switchView(true))
+ document.addEventListener('station-display-power',()=>{
+  cancel()
+  if(document.documentElement.dataset.crtSuspended!=='true'&&visible)void refresh()
+ })
+}

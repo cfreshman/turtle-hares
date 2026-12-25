@@ -15,7 +15,7 @@ export function createTablePane({host,readSnapshot,loadCamera,saveCamera,onAttac
  rect.hidden=true;viewport.append(world,rect)
  const top=el('div','tableFloatTop'),search=button('Search table','tableSearchPill',openSearch,'search');search.append(el('span','','Search table'))
  const select=button('Select region','tableRound',()=>{selecting=!selecting;region=null;drawSelection();state()},'select')
- top.append(search,select);viewport.append(top)
+ top.append(search);if(typeof onAttach==='function')top.append(select);viewport.append(top)
  const tableHeading=el('div','tableHeading');if(onBackToDirectory){tableHeading.append(button('‹ Tables','tableBack',onBackToDirectory),el('strong','tableHeadingName'));root.append(tableHeading)}
  const nav=el('div','tableNavigation'),zoom=el('div','tableZoom'),scaleText=el('span')
  zoom.append(button('−','',()=>zoomAt(.8)),scaleText,button('+','',()=>zoomAt(1.25)))
@@ -29,7 +29,7 @@ export function createTablePane({host,readSnapshot,loadCamera,saveCamera,onAttac
  const searchField=el('label','tableSearchPill');searchField.append(icon(paths.search),field);findbar.append(searchField,button('Close search','tableRound',back,'close'));finder.append(findbar)
  const caption=el('p','tableFindCaption'),results=el('div','tableResults');finder.append(caption,results);field.oninput=drawResults
  const display=el('section','tableDisplay'),paper=el('article','tablePaper'),title=el('h2'),picture=el('figure'),body=el('div','tableFullText'),credit=el('p','tableCredit'),bottom=el('div','tableDisplayActions')
- paper.append(title,picture,body,credit);bottom.append(button('Attach to chat','',()=>{if(data&&selected)attach(itemAttachment(data.id,selected))}),button('Close item','tableRound',back,'close'));display.append(paper,bottom)
+ paper.append(title,picture,body,credit);if(typeof onAttach==='function')bottom.append(button('Attach to chat','',()=>{if(data&&selected)attach(itemAttachment(data.id,selected))}));bottom.append(button('Close item','tableRound',back,'close'));display.append(paper,bottom)
  root.append(viewport,finder,display);host.append(root);finder.hidden=true;display.hidden=true
  function changeView(next){mode=next;viewport.hidden=next!=='table';finder.hidden=next!=='search';display.hidden=next!=='display'}
  function state(){select.setAttribute('aria-pressed',String(selecting));viewport.toggleAttribute('data-selecting',selecting);nav.hidden=!!region;status.textContent=selecting?'Drag to surround items':!data?'Loading table.':data.items.length?'':'The table is empty.'}
