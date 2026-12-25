@@ -38,7 +38,7 @@ export function wakeController({capture=()=>spawn(python,['-B',script,'--enabled
    if(session!==msg.session)return
    if(msg.kind==='cancel'){clear();phase='ready';status();return}
    if(msg.kind==='chunk'){
-     if(msg.part!==parts.length||parts.length>=313||typeof msg.samples!=='string'||msg.samples.length!==3416){clear();phase='ready';status();return}
+     if(msg.part!==parts.length||parts.length>=7500||typeof msg.samples!=='string'||msg.samples.length!==3416){clear();phase='ready';status();return}
      const pcm=Buffer.from(msg.samples,'base64')
      if(pcm.length!==2560){pcm.fill(0);clear();phase='ready';status();return}
      parts.push(pcm)
