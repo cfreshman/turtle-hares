@@ -1,4 +1,5 @@
 import {randomUUID} from 'node:crypto'
+import {automationFailureSummary} from './chat-diagnostics.mjs'
 const terminal={completed:'completed',failed:'failed',cancelled:'failed',paused:'uncertain',needs_input:'uncertain'}
 const uuid=x=>typeof x==='string'&&/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(x)
 const same=(a,b)=>JSON.stringify(a)===JSON.stringify(b)
@@ -25,7 +26,7 @@ export function createLocalAutomationRunner({api,open,owns,device,targetActivity
     if(run.state==='dispatching'){
      if(job)await report(run,'dispatching','accepted')
      else await report(run,'dispatching','queued') // no job reserved; safe, same durable run ID
-    }else if(job&&terminal[job.status]&&run.state!=='uncertain')await report(run,run.state,terminal[job.status])
+    }else if(job&&terminal[job.status]&&run.state!=='uncertain')await report(run,run.state,terminal[job.status],job.status==='failed'&&job.piFailure?automationFailureSummary(job.piFailure):undefined)
    }
    const targets=await targetActivity()
    if(!owns(owner))return

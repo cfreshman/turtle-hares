@@ -68,7 +68,7 @@ export async function readOwnerProfiles(){
 // Pi is another worker kind in the existing paired job/handoff system. Its MCP
 // child receives only the locally configured profile UUID; bridge authorization
 // derives the current job and pairing from that identity, never model arguments.
-export function piAgentChat({db,identity,send,readImages,activity,work,leaseLocalPiModel,loadLocalRuntime=openLocalPiAgentRuntime,loadRuntime=()=>openPiAgentRuntime(),loadProfiles=readOwnerProfiles,loadDurablePilot=openDurablePilot,clock=Date.now}){
+export function piAgentChat({db,identity,send,readImages,activity,work,leaseLocalPiModel,loadLocalRuntime=openLocalPiAgentRuntime,loadRuntime=()=>openPiAgentRuntime(),loadProfiles=readOwnerProfiles,loadDurablePilot=openDurablePilot,runMaintenance=runPiMaintenance,clock=Date.now}){
  db.exec('CREATE TABLE IF NOT EXISTS pi_turns (device TEXT NOT NULL, request TEXT NOT NULL, conversation TEXT NOT NULL, seq INTEGER NOT NULL, state TEXT NOT NULL, box TEXT, PRIMARY KEY(device,request));')
  db.exec('CREATE TABLE IF NOT EXISTS pi_sessions (device TEXT NOT NULL, conversation TEXT NOT NULL, box TEXT NOT NULL, updated INTEGER NOT NULL, PRIMARY KEY(device,conversation));')
  const turns=db.prepare("SELECT rowid AS cursor,box FROM pi_turns WHERE device=? AND conversation=? AND state='done' AND rowid>? ORDER BY rowid")
@@ -456,7 +456,7 @@ export function piAgentChat({db,identity,send,readImages,activity,work,leaseLoca
    active.set(lock,operation);
    let releaseReady,rejectReady;const ready=new Promise((res,rej)=>{releaseReady=res;rejectReady=rej});
    operation.done=(async()=>{
-     let started=false,completed=false;
+     let started=false,completed=false,stage='provider-availability';
      try{
        operation.localLease=await leaseLocalPiModel({model:p.model,signal:controller.signal,rejectIfBusy:true});
        if(!currentRun())throw Error('Automation inactive.');
@@ -466,9 +466,19 @@ export function piAgentChat({db,identity,send,readImages,activity,work,leaseLoca
        const observe=event=>operation.station?.observe(event);
        operation.localRuntime=await loadLocalRuntime(operation.localLease);
        const runtime=observed(operation.localRuntime.runtime||operation.localRuntime,p,operation),pi=operation.localRuntime.pi;
-       const result=await runPiMaintenance({profile:p,owner,db,runtime,pi,run,instruction,active:currentRun,signal:controller.signal,observe});
+       stage='start-turn';
+       const result=await runMaintenance({profile:p,owner,db,runtime,pi,run,instruction,active:currentRun,signal:controller.signal,observe});
        operation.station?.final(result.answer);completed=true;onEnd('completed',result.answer);
-     }catch(error){if(!started)rejectReady(error);else onEnd(controller.signal.aborted?'needs_input':'failed');}
+     }catch(error){
+       if(!started)rejectReady(error);
+       else if(controller.signal.aborted)onEnd('needs_input');
+       else{
+         const failure=classifyPiFailure(error,clock(),{stage:error?.piDiagnostic?.stage||stage});
+         try{putFailure.run(owner.device,run.id,failure.stage,failure.status??null,failure.at??0,failure.category??null,failure.code??null)}catch{}
+         console.error('[pi-automation-failure]',JSON.stringify({run:run.id,profile:p.id,...failure}));
+         onEnd('failed',undefined,failure);
+       }
+     }
      finally{try{await operation.localRuntime?.runtime?.dispose?.()}catch{}try{await endPublic(operation,completed?'completed':controller.signal.aborted?'cancelled':'failed')}catch{}finally{operation.localLease?.close();active.delete(lock)}}
    })();
    await ready;return {accepted:true};

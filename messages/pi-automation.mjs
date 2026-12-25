@@ -3,8 +3,16 @@ import {fileURLToPath,pathToFileURL} from 'node:url';
 import {encryptedStorageClass} from './pi-durable-adapter.mjs';
 import {isLocalPiProfile,localCompaction} from './pi-local-provider.mjs';
 import {openExistingThMcp,createScopedDurableMcp} from './pi-durable-mcp.mjs';
+import {piDiagnosticError} from '../control/chat-diagnostics.mjs';
 const installed=fileURLToPath(new URL('../work/dot-pi-durable/node_modules/@earendil-works/',import.meta.url));
 const uuid=x=>typeof x==='string'&&/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(x);
+export function automationSettlementError(settled){
+ // Pi's native settlement retains model_error detail (which may contain private
+ // provider text). Use only the existing classifier's allowlisted output.
+ if(settled?.reason==='model_error')return piDiagnosticError('Automation model failed.',{errorMessage:typeof settled.detail==='string'?settled.detail:undefined},{stage:'start-turn',assistant:true});
+ if(settled?.reason==='no_model')return piDiagnosticError('Automation model unavailable.',{code:'model_not_found'},{stage:'provider-availability'});
+ return piDiagnosticError('Automation did not finish.',{}, {stage:'start-turn',hint:settled?.reason==='nothing_to_answer'?'missing-reply':'session-error'});
+}
 export async function runPiMaintenance({profile,owner,db,runtime,pi,run,instruction,active,signal,observe,loadMcp=openExistingThMcp,bindMcp=createScopedDurableMcp,loadSdk=async()=>({sdk:await import(pathToFileURL(join(installed,'pi-durable','dist','index.js')).href),context:(await import(pathToFileURL(join(installed,'chord','dist','context','index.js')).href)).BACKGROUND_CONTEXT})}){
  if(!isLocalPiProfile(profile)||!uuid(run?.id)||!uuid(profile.id)||run.agent!=='pi/'+profile.id||run.owner!==owner.device||typeof instruction!=='string'||!instruction.trim()||!active())throw Error('Local automation authorization invalid.');
  const {sdk,context}=await loadSdk();signal.throwIfAborted();
@@ -26,7 +34,8 @@ export async function runPiMaintenance({profile,owner,db,runtime,pi,run,instruct
    signal.throwIfAborted();if(!active())throw Error('Automation inactive.');
    const submission=await root.submit({type:'input',content:instruction,requestId:run.id,whenBusy:'reject'},context);
    const settled=await submission.wait(context);signal.throwIfAborted();
-   if(!active()||settled.status!=='done'||settled.type!=='input')throw Error('Automation did not finish.');
+   if(!active())throw Error('Automation inactive.');
+   if(settled.status!=='done'||settled.type!=='input')throw automationSettlementError(settled);
    const entry=await root.commit(tx=>tx.entry(sdk.AssistantEntry,settled.answer),context);
    return {answer:entry?.model?.[0]?.content?.filter(x=>x.type==='text').map(x=>x.text).join('\n').trim()||''};
   }finally{signal.removeEventListener('abort',abort)}

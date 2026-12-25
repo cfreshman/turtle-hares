@@ -9,7 +9,7 @@ const codes=new Set(['authentication','permission','rate-limit','quota','bad-req
 const httpStatus=v=>Number.isInteger(v)&&v>=400&&v<=599?v:undefined
 const transportMap=new Map([
  ['ETIMEDOUT','timeout'],['UND_ERR_CONNECT_TIMEOUT','timeout'],['UND_ERR_HEADERS_TIMEOUT','timeout'],['UND_ERR_BODY_TIMEOUT','timeout'],
- ['ECONNRESET','connection-reset'],['UND_ERR_SOCKET','connection-reset'],['ECONNREFUSED','connection-refused'],
+ ['ECONNRESET','connection-reset'],['EPIPE','connection-reset'],['UND_ERR_SOCKET','connection-reset'],['ECONNREFUSED','connection-refused'],
  ['ENOTFOUND','dns'],['EAI_AGAIN','dns'],['ENETUNREACH','network'],['EHOSTUNREACH','network'],
  ['CERT_HAS_EXPIRED','tls'],['UNABLE_TO_VERIFY_LEAF_SIGNATURE','tls'],['DEPTH_ZERO_SELF_SIGNED_CERT','tls']
 ])
@@ -50,6 +50,12 @@ export function classifyPiFailure(error,at,{stage='unknown',hint,assistant=false
  if(stage==='provider-availability')return safePiFailure(stage,status,at,{category:'provider',code:'provider-error'})
  if(['workspace','restore-session','save-transcript'].includes(stage))return safePiFailure(stage,status,at,{category:'session',code:'session-error'})
  return safePiFailure(stage,status,at,{category:'unknown'})
+}
+// Only a normalized failure may become an automation history label.
+export function automationFailureSummary(failure){
+ const safe=safePiFailure(failure?.stage,failure?.status,failure?.at,failure);
+ const readable=value=>value.replaceAll('-',' ');
+ return 'Automation failed: '+readable(safe.stage)+' / '+readable(safe.code||safe.category||'unknown')+(safe.status?' (HTTP '+safe.status+')':'');
 }
 export function piDiagnosticError(message,error,options){
  const result=new Error(message)

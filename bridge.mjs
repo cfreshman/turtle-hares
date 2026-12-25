@@ -6,7 +6,7 @@ import {createLocalAutomationRunner} from './control/automation-local-runner.mjs
 import {createMaintenanceTools} from './control/automation-maintenance-tools.mjs'
 import {publicApiLedger,sharedPublicTools} from './control/shared-public-api.mjs'
 import {peerQuestions} from './control/ask-peer.mjs'
-import {chatDiagnostics} from './control/chat-diagnostics.mjs'
+import {chatDiagnostics,safePiFailure,automationFailureSummary} from './control/chat-diagnostics.mjs'
 import {timerAction,localTimerId} from './control/rain-timers.mjs'
 import {stationMessageStore} from './control/station-message-store.mjs'
 import {stationLocalStream} from './control/station-local-stream.mjs'
@@ -396,7 +396,7 @@ export function createBridge({execute,models,root,notify=alertPhone,mobile,makeD
         const j={id:run.id,title:'Automation - '+p.name,type:'pi-automation',model:p.model,status:'queued',stage:'Automation queued',quiet:true,
           automation:{id:run.automation,run:run.id,owner,agent:run.agent,actor:p.name,due:run.due,origin:JSON.parse(run.origin),policy:run.busy_policy,expiry:run.queue_expiry_ms},query:payload.instruction};
         const eligible=()=>mobile.owns(owner)&&(!automationFind(run.id)||['queued','running'].includes(read(run.id).status));
-        await mobile.startPiAutomation(run,payload.instruction,{eligible,onStart:()=>{j.status='running';j.startedAt=Date.now();j.stage='Automation running';write(j)},onEnd:(status,answer)=>{j.status=status;j.stage=status==='completed'?'Automation finished':status==='needs_input'?'Automation interrupted; outcome uncertain':'Automation failed';if(answer)j.result=answer;write(j);setImmediate(()=>void automationRunner?.pump().catch(()=>{}))}});
+        await mobile.startPiAutomation(run,payload.instruction,{eligible,onStart:()=>{j.status='running';j.startedAt=Date.now();j.stage='Automation running';write(j)},onEnd:(status,answer,failure)=>{j.status=status;j.stage=status==='completed'?'Automation finished':status==='needs_input'?'Automation interrupted; outcome uncertain':'Automation failed';if(status==='failed'&&failure){j.piFailure=safePiFailure(failure.stage,failure.status,failure.at,failure);j.stage=automationFailureSummary(j.piFailure)}if(answer)j.result=answer;write(j);setImmediate(()=>void automationRunner?.pump().catch(()=>{}))}});
         return;
       }
       if(run.agent!=='local/qwen4'||(await automationTarget())[run.agent]!=='idle')throw Error('Target is unavailable.')
@@ -1096,7 +1096,17 @@ export function createBridge({execute,models,root,notify=alertPhone,mobile,makeD
         return {...brief(j),delivery:sent};
       }
     }
-    if(projects.has(op))return projects.handle(op,args,signal);
+    if(projects.has(op)){
+      // The MCP transport adds trusted scheduled-run routing metadata to every call.
+      // Validate it above with resolveAutomationContext before separating it from
+      // the project's strict user-argument schema; never drop unknown model args.
+      if(scheduled){
+        if(!scheduled.active())throw Error('Scheduled run closed.');
+        const {automationRun,caller,...projectArgs}=args;
+        return projects.handle(op,projectArgs,signal);
+      }
+      return projects.handle(op,args,signal);
+    }
     if(op==='status'){
       const device=mobile?.currentDevice?.();
       const memory=device&&mobile?.conversationMemory?await mobile.conversationMemory(device).catch(()=>null):null;
