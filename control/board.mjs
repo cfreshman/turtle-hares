@@ -4,8 +4,8 @@ import {join} from 'node:path'
 import {createHash} from 'node:crypto'
 import {loadDesk} from '../messages/credentials.mjs'
 import {link} from '../messages/link.mjs'
-import {boardKey,packRow,unpackRows,claimChange,taskNotes,boardQuery,recommendGoalIntake,requireGoalSupport,verifyGoalReceipt} from '../messages/public/board-data.mjs'
-import {surveyTable,occupiedBounds,tableItem} from '../messages/site/public/table-data.mjs'
+import {boardKey,packRow,unpackRows,claimChange,taskNotes,boardQuery,recommendGoalIntake,requireGoalSupport,verifyGoalReceipt,saveBoardPatch} from '../messages/public/board-data.mjs'
+import {surveyTable,occupiedBounds,tableItem,tableMetadata} from '../messages/site/public/table-data.mjs'
 import {readTableCatalog,tableView,saveTable,queryTable,saveTableMetadata} from '../messages/site/public/table-wire.mjs'
 const idPattern=/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i
 const stateFor={running:'doing',queued:'todo',waiting_for_research:'review',paused:'todo',failed:'review',needs_input:'review',awaiting_review:'review',completed:'done',answered:'done'}
@@ -167,7 +167,13 @@ async function exchange(context,{device,command,actor,noteAuthor}={},connection)
    const {tables}=await readTableCatalog(secret,post)
    const previous=tables.find(t=>t.id===metadata.id)
    if((previous?.revision??0)!==base)throw Error('Refresh the Table metadata.')
-   return saveTableMetadata(secret,post,{base,key,metadata:{...metadata,revision:base+1}})
+   const candidate=tableMetadata({...previous,...metadata,revision:base+1})
+   const receipt=await saveTableMetadata(secret,post,{base,key,metadata:candidate})
+   if(receipt?.ok!==true||receipt.revision!==candidate.revision)throw Error('Table metadata write receipt was not confirmed; reread before retrying.')
+   let observed,reason
+   try{observed=(await readTableCatalog(secret,post)).tables.find(t=>t.id===candidate.id)}catch{reason='Write acknowledged; readback unavailable. Reread before retrying.'}
+   const verified=!!observed&&JSON.stringify(tableMetadata(observed))===JSON.stringify(candidate)
+   return {...receipt,id:candidate.id,metadata:candidate,verified,...(!verified?{reason:reason||'Write acknowledged; metadata changed after the receipt.',...(observed?{currentRevision:observed.revision}:{})}:{})}
  }
  if(command?.op==='table-save'){
    if(device!==undefined)throw Error('The paired viewer is read-only.')
@@ -222,13 +228,7 @@ async function exchange(context,{device,command,actor,noteAuthor}={},connection)
  if(command?.op==='refresh')return {refreshed:true,revision}
  if(command?.op==='save'){
    if(!idPattern.test(command.id)||!idPattern.test(command.key)||jobs.some(j=>j.id===command.id))throw Error('Invalid or linked card.')
-   const existingPriority=command.priority===undefined?(await unpackRows(secret,rows)):null
-   const oldPriority=existingPriority&&[...existingPriority.cards,...existingPriority.plans].find(c=>c.id===command.id)?.priority
-   const payload=await packRow(secret,{...command,...(oldPriority!==undefined&&oldPriority!==null?{priority:oldPriority}:{})},command.key,command.claimAs)
-   requireGoalSupport(view,payload)
-   const result=await post('board-write',payload)
-   verifyGoalReceipt(result,payload)
-   return result
+   return saveBoardPatch(secret,post,command,{...view,rows})
  }
  const board=await unpackRows(secret,rows)
  if(command?.op==='notes'){

@@ -160,6 +160,39 @@ export async function packRow(secret,item,op=crypto.randomUUID(),claimAs){
  return {id,op,base,...meta,...await seal(secret,'record/'+id+'/'+(base+1)+'/'+op,value),
    ...(goal!==undefined?{goal:await seal(secret,'goal/'+id+'/'+(base+1)+'/'+op,goal)}:{})}
 }
+// Merge only caller-supplied fields against the authoritative observed record.
+export async function saveBoardPatch(secret,post,command,view){
+ const {id,key,version,claimAs}=command
+ if(!uuid.test(id)||!uuid.test(key)||!Number.isSafeInteger(version)||version<0)throw Error('Use a task ID, current version and retry key.')
+ const raw=view.rows.find(r=>r.id===id)
+ const board=await unpackRows(secret,view.rows,{includeArchived:true})
+ const old=[...board.cards,...board.plans].find(c=>c.id===id)
+ if(old?.linked)throw Error('Linked tasks are read only.')
+ const retry=raw?.op===key&&raw.revision===version+1
+ if((raw?.revision??0)!==version&&!retry)throw Error('Task conflict. Read the current version before saving.')
+ if(old&&command.kind!==undefined&&command.kind!==old.kind)throw Error('Task type cannot change.')
+ if(command.epoch!==undefined&&old?.kind==='card'&&command.epoch!==old.epoch&&!(retry&&claimAs!==undefined&&command.epoch===0))throw Error('Task claim changed. Refresh the task.')
+ const patched={...old,...Object.fromEntries(Object.entries(command).filter(([,v])=>v!==undefined)),version}
+ if(retry&&claimAs!==undefined)patched.epoch=0
+ const candidate=clean(patched)
+ if(candidate.plan&&!defaults.some(p=>p.id===candidate.plan)&&!board.plans.some(p=>p.id===candidate.plan&&!p.archived))throw Error('This plan is unavailable.')
+ if(candidate.archived&&board.cards.some(c=>!c.archived&&c.plan===id))throw Error('Move the tasks out of this plan first.')
+ const expectedGoal=candidate.goal??null
+ // Do not rewrite independent goal metadata unless specifically changed.
+ if(!Object.hasOwn(command,'goal'))delete candidate.goal
+ const comparable=(item)=>{const value=clean({...item,version:0,epoch:0});delete value.goal;return JSON.stringify(value)}
+ const matches=item=>!!item&&comparable(item)===comparable(candidate)&&JSON.stringify(item.goal??null)===JSON.stringify(expectedGoal)
+ if(retry&&!matches(old))throw Error('Retry key already belongs to different content. Read the task before changing it.')
+ const packet=await packRow(secret,candidate,key,claimAs)
+ requireGoalSupport(view,packet)
+ const receipt=await post('board-write',packet)
+ verifyGoalReceipt(receipt,packet)
+ if(receipt?.ok!==true||receipt.revision!==version+1)throw Error('Task write receipt was not confirmed; reread before retrying.')
+ let observed,reason
+ try{const board=await unpackRows(secret,(await post('board-read',{})).rows,{includeArchived:true});observed=[...board.cards,...board.plans].find(c=>c.id===id)}catch{reason='Write acknowledged; readback unavailable. Reread before retrying.'}
+ const verified=observed?.version===receipt.revision&&matches(observed)&&(candidate.kind!=='card'||observed.epoch===receipt.epoch)
+ return {...receipt,id,verified,...(!verified?{reason:reason||'Write acknowledged; task changed after the receipt. Reread before another edit.',...(observed?{currentVersion:observed.version,currentEpoch:observed.epoch}:{})}:{})}
+}
 export function requireGoalSupport(response,packet){
  if(packet.goal!==undefined&&response?.goalMetadata!==1)throw Error('Update the board server before saving goal fields. Your draft is still here.')
 }
@@ -167,7 +200,7 @@ export function verifyGoalReceipt(response,packet){
  if(packet.goal!==undefined&&(response?.goalRevision!==packet.base+1||response?.goalOp!==packet.op))throw Error('Goal metadata was not confirmed. Refresh and retry after the server update.')
 
 }
-export async function unpackRows(secret,rows){
+export async function unpackRows(secret,rows,{includeArchived=false}={}){
  const out={cards:[],plans:[],revision:0}
  for(const row of rows){
    const {id,revision,op}=row
@@ -194,7 +227,7 @@ export async function unpackRows(secret,rows){
          item.mine=!!row.mine;item.claimedAt=row.claimedAt
        }
      }
-     if(!item.archived)out[item.kind==='card'?'cards':'plans'].push({...item,version:revision,updated:row.updated})
+     if(includeArchived||!item.archived)out[item.kind==='card'?'cards':'plans'].push({...item,version:revision,updated:row.updated})
    }
  }
  const protectedIds=new Set(out.cards.filter(c=>c.linked).map(c=>c.id))
