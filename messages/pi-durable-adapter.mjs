@@ -62,9 +62,11 @@ export async function openPairedDurable({sdk,context,pi,runtime,profile,db,owner
  const check=()=>{if(!isCurrent())throw Error('Pairing changed.')};check();
  if(!runtime.getModel(profile.provider,profile.model))throw Error('Configured model unavailable.');
  const Storage=encryptedStorageClass(sdk.MemoryStorage);
- const storage=await Storage.open({db,device:owner.device,conversation,keys:owner.keys,isCurrent});
+ const reopen=()=>Storage.open({db,device:owner.device,conversation,keys:owner.keys,isCurrent});let storage=await reopen();
  // Must be validated by caller before SDK opening, because submit/wait starts scheduling.
- if(await reconcile({device:owner.device,conversation,storage})!==true)throw Error('Unreconciled Durable jobs; no model or tool started.');
+ const reconciled=await reconcile({device:owner.device,conversation,storage,reopen});
+ if(reconciled!==true&&reconciled?.verified!==true)throw Error('Unreconciled Durable jobs; no model or tool started.');
+ if(reconciled?.storage)storage=reconciled.storage;
  check();
  const settings=isLocalPiProfile(profile)?{compaction:localCompaction(runtime.getModel(profile.provider,profile.model).contextWindow)}:undefined;
  const harness=await sdk.Harness.open(storage,{models:runtime,registry:binding.registry,...(settings?{settings}:{})},context);

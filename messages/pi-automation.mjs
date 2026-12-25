@@ -4,7 +4,7 @@ import {encryptedStorageClass,nativeSessionInit} from './pi-durable-adapter.mjs'
 import {isLocalPiProfile,localCompaction} from './pi-local-provider.mjs';
 import {openExistingThMcp,createScopedDurableMcp} from './pi-durable-mcp.mjs';
 import {piConversationIdentity} from './pi-model-profiles.mjs';
-import {inspectPairedRecovery,settleAnsweredDurableReceipts} from './pi-durable-recovery.mjs';
+import {inspectPairedRecovery,settleAnsweredDurableReceipts,abortOrphanCompactions} from './pi-durable-recovery.mjs';
 import {scheduledAdmissions,scheduledInputLane,SCHEDULED_RECOVERY_CONFLICT,SCHEDULED_RECOVERY_MESSAGE} from './pi-scheduled-admission.mjs';
 import {RESTART_WRAP_UP} from '../control/restart-wrapup.mjs';
 import {piDiagnosticError} from '../control/chat-diagnostics.mjs';
@@ -22,13 +22,14 @@ export async function runPiMaintenance({profile,owner,db,runtime,pi,run,instruct
  if(!isLocalPiProfile(profile)||!uuid(run?.id)||!uuid(profile.id)||run.agent!=='pi/'+profile.id||run.owner!==owner.device||typeof instruction!=='string'||!instruction.trim()||!active())throw Error('Local automation authorization invalid.');
  const {sdk,context}=await loadSdk();signal.throwIfAborted();const conversation=piConversationIdentity(profile),receipts=scheduledAdmissions(db),ownerId=owner.device;
  const Storage=encryptedStorageClass(sdk.MemoryStorage),isCurrent=()=>!signal.aborted&&active();
- const storage=await Storage.open({db,device:ownerId,conversation,keys:owner.keys,isCurrent:isOwnerCurrent});
+ const reopen=()=>Storage.open({db,device:ownerId,conversation,keys:owner.keys,isCurrent:isOwnerCurrent});let storage=await reopen();
  let client,normalClient,normalClientPromise,harness,scheduledReserved=false;const userJobs=new Map();
  const ownJob=async job=>isCurrent()&&job?.phone?.device===ownerId&&job.desktop?.worker?.threadId===profile.id&&job.desktop.worker.model===profile.model&&await authorizeUser(job);
  try{
   // Never reopen a scheduled input merely because it was pending at crash.
   // Both ordinary and scheduled entry use the same existing paired recovery preflight.
   const options={storage,context,db,owner,profile,conversation,isCurrent,lookupJob,eligible:ownJob};let plan=await inspectPairedRecovery(options);
+  const repaired=await abortOrphanCompactions({sdk,storage,context,plan,isCurrent,reopen});if(repaired.repaired){storage=repaired.storage;options.storage=storage;plan=await inspectPairedRecovery(options)}
   if(await settleAnsweredDurableReceipts({...options,plan,currentRequestId:run.id}))plan=await inspectPairedRecovery(options);
   if(plan.conflicts.includes(SCHEDULED_RECOVERY_CONFLICT))throw Object.assign(piDiagnosticError(SCHEDULED_RECOVERY_MESSAGE,{}, {hint:'durable-recovery'}),{scheduledRecovery:true});
   if(!plan.verified||plan.pending.length||plan.activeTasks)throw piDiagnosticError('Shared Pi conversation has unreconciled work; no automatic replay.',{}, {hint:'durable-recovery'});
