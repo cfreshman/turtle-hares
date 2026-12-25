@@ -43,6 +43,7 @@ import {gpuState,parkSpeech} from './gpu-speech.mjs'
 import {phoneMeters} from './meters.mjs'
 import {agentProfiles} from './agent-profiles.mjs'
 import {piAgentChat} from './pi-agent-chat.mjs'
+import {stopCurrentPiAgent} from '../control/agent-stop.mjs'
 import {assessPhoto} from './jev-image.mjs'
 import {performanceSpec,sample as speechSample,engine as speechEngine} from './local-speech.mjs'
 const host=(thMachineConfig.hubOrigin)
@@ -193,13 +194,22 @@ const api=(name,body={},signal)=>realtime.ready()&&realtime.supports(name)?
       if(next?.reader===keys&&next?.device===peer?.code){profileSeen.delete(next.message.id);void sendProfiles(next.message,next.direct)}
     }
   }
+  function stopPiByToken(agentKey,token,device){
+    return !!(registered&&!stopped&&!rotating&&keys&&device===peer?.code&&
+      typeof token==='string'&&piAgents.stopNamed?.(agentKey,'stop',device,token)===true)
+  }
+  async function stopPiForOperator(input){
+    const device=peer?.code,reader=keys;
+    const active=()=>!!(registered&&!stopped&&!rotating&&reader&&reader===keys&&device&&device===peer?.code);
+    return stopCurrentPiAgent({rows:()=>piAgents.rows(),active,stop:(agentKey,token)=>active()&&stopPiByToken(agentKey,token,device)},input)
+  }
   const stopReceipts=new Map()
   async function receiveAgentStop(packet,msg,reader){
     const device=peer?.code,active=()=>registered&&!stopped&&!rotating&&reader===keys&&device===peer?.code
     if(!active()||packet?.from!=='phone'||packet.device!==device||msg.id!==packet.id||!Number.isSafeInteger(packet.at)||packet.at>Date.now()+5000||Date.now()-packet.at>30000)return
     for(const [id,row] of stopReceipts)if(Date.now()-row.at>60000)stopReceipts.delete(id)
     if(stopReceipts.has(packet.id))return
-    const accepted=piAgents.stopNamed?.(msg.agentKey,'stop',device,msg.stopToken)===true
+    const accepted=stopPiByToken(msg.agentKey,msg.stopToken,device)
     stopReceipts.set(packet.id,{at:Date.now()})
     const answer=await reader.seal({kind:'agentStopResult',body:'Agent stop',reply:msg.id,agentKey:msg.agentKey,stopToken:msg.stopToken,accepted})
     if(active())await api('live',{...answer,mediaLane:true},AbortSignal.timeout(7000))
@@ -1247,7 +1257,7 @@ const api=(name,body={},signal)=>realtime.ready()&&realtime.supports(name)?
     const wanted=!!preference(root),wakeState=!wanted?'off':hibernateBlocked()?'pending-admission':wake.phase()
     return {state:speech.state==='ready'?'ready':'pending',decoder:speech,wake:wakeState}
   }
-  return {stopPiForHibernate,parkSpeechModels,resumeSpeechModels,recall:memory,dreamHistory,dreams,outgoingReceipt:dreams.receipt,start,send,recent,conversationBoundary,conversationPage,conversationMemory,saveConversationMemory,pair,status,activity,directPersonalSpeech,editProfile:profiles.edit,measure:meters.measure,setReceiver:(fn,ready,chosen)=>{receive=fn;connectedReceiver=ready;voiceReady=chosen},connected:()=>registered,
+  return {stopPiForOperator,stopPiForHibernate,parkSpeechModels,resumeSpeechModels,recall:memory,dreamHistory,dreams,outgoingReceipt:dreams.receipt,start,send,recent,conversationBoundary,conversationPage,conversationMemory,saveConversationMemory,pair,status,activity,directPersonalSpeech,editProfile:profiles.edit,measure:meters.measure,setReceiver:(fn,ready,chosen)=>{receive=fn;connectedReceiver=ready;voiceReady=chosen},connected:()=>registered,
     setAutomationWake:fn=>{automationWake=fn},
     automationApi:(name,body)=>{must(registered&&!rotating&&!stopped&&peer?.code&&keys,'Pairing unavailable.');return api(name,body,AbortSignal.timeout(8000))},
     automationOpen:envelope=>{must(registered&&!rotating&&!stopped&&peer?.code&&keys,'Pairing unavailable.');return keys.open(envelope)},

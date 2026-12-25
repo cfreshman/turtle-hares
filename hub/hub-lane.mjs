@@ -1,5 +1,5 @@
 import {createAutomationStore} from './scheduler.mjs'
-const routes=new Set(['automation-list','automation-save','automation-cancel','automation-history','automation-claim','automation-report','automation-reconcile','hibernate-state','hibernate-set','hibernate-report','receiver-boot','restart-hold','receiver-ready'])
+const routes=new Set(['automation-list','automation-save','automation-cancel','automation-history','automation-claim','automation-report','automation-reconcile','hibernate-state','hibernate-set','hibernate-report','receiver-boot','restart-hold','receiver-ready','restart-hold-state','restart-hold-cancel'])
 export const automationRoute=name=>routes.has(name)
 const body=(status,value)=>({status,body:value})
 const uuid=x=>typeof x==='string'&&/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(x)
@@ -28,10 +28,10 @@ export function createAutomationLane({path,paired,currentOwner,wake=()=>{},clock
     try{const hibernate=store.hibernateReport(owner,data);wake(owner,'hibernate-status');return body(200,{hibernate})}
     catch(e){return body(409,{error:'Hibernate report is stale or invalid',hibernate:store.hibernateState(owner)})}
    }
-   if(['receiver-boot','restart-hold','receiver-ready'].includes(route)){
+   if(['receiver-boot','restart-hold','receiver-ready','restart-hold-state','restart-hold-cancel'].includes(route)){
     if(!pc)return body(403,{error:'Only the paired receiver may report its boot lifecycle'})
-    const value=route==='receiver-boot'?store.receiverBoot(owner,data):route==='restart-hold'?store.holdForRestart(owner,data):store.receiverReady(owner,data)
-    wake(owner,'automations');return body(200,value)
+    const value=route==='receiver-boot'?store.receiverBoot(owner,data):route==='restart-hold'?store.holdForRestart(owner,data):route==='restart-hold-state'?store.restartHoldState(owner,data):route==='restart-hold-cancel'?store.cancelRestartHold(owner,data):store.receiverReady(owner,data)
+    if(route!=='restart-hold-state')wake(owner,'automations');return body(200,value)
    }
    if(route==='automation-list')return body(200,{automations:store.list(owner)})
    if(route==='automation-history')return body(200,{runs:store.history(owner,data.id)})

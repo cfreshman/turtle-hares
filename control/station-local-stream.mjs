@@ -1,12 +1,20 @@
 import {writeFile,rename,unlink} from 'node:fs/promises';
 import {randomUUID} from 'node:crypto';
 import {fileURLToPath} from 'node:url';
-const location=fileURLToPath(new URL('../work/glimmer-station-events.json',import.meta.url));
+const projectionLocations=Object.freeze({glimmer:fileURLToPath(new URL('../work/glimmer-station-events.json',import.meta.url)),'neutrino-2':fileURLToPath(new URL('../work/neutrino-station-events.json',import.meta.url))});
+export const stationProjectionPath=modelId=>typeof modelId==='string'&&Object.hasOwn(projectionLocations,modelId)?projectionLocations[modelId]:null;
+export function selectStationProjection(roster,prior='glimmer',now=Date.now()){
+ // Only fresh, verified local model states may claim an active display identity.
+ if(!stationProjectionPath(prior))prior='glimmer';
+ const verified=!!roster&&!roster.error&&Number.isFinite(roster.at)&&roster.at<=now+5000&&now-roster.at<35000&&Array.isArray(roster.value);
+ const active=verified?roster.value.filter(r=>r?.state==='active'):[],row=active.find(r=>r.stationModel==='glimmer')||active.find(r=>r.stationModel==='neutrino-2');
+ return {modelId:row?.stationModel||prior,active:!!row,verified,label:row?.name||null}
+}
 const phase=new Set(['Starting','Reading prompt.','Thinking.','Writing.','Reading tool output.','Wrap-up requested.','Finished','Failed','Paused','Cancelled','Waiting for GPU','Needs input','Ready for Codex to review']);
 const toolName=/^[a-z][a-z0-9_]{0,63}$/;
 const secret=/(?:\b(?:sk-(?:proj-)?[A-Za-z0-9_-]{8,}|gh[pousr]_[A-Za-z0-9_]{8,}|github_pat_[A-Za-z0-9_]{8,}|AKIA[A-Z0-9]{12,})\b|\bBearer\s+\S+|\b(?:bearer|password|authorization|api[_ -]?key|secret|token)\s*[:=]\s*\S+|-----BEGIN [^-]+PRIVATE KEY-----[\s\S]*?-----END [^-]+PRIVATE KEY-----)/gi;
 const clean=s=>s.replace(secret,'[redacted]').replace(/[\x00-\x08\x0b-\x1f\x7f]/g,'');
-export function stationLocalStream({path=location,modelId='glimmer',clock=Date.now,onPublicEvent}={}){
+export function stationLocalStream({modelId='glimmer',path=stationProjectionPath(modelId),clock=Date.now,onPublicEvent}={}){
  let events=[],run=null,serial=0,pending=Promise.resolve(),timer,dirty=false,tail='',hidden=false,markup='',lastStage='',privateKey=false;
  function save(){
    clearTimeout(timer);timer=null;if(!dirty)return pending;dirty=false;

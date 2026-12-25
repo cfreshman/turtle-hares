@@ -67,6 +67,8 @@ export function createAutomationStore(path,{clock=Date.now}={}){
  db.exec('CREATE TABLE IF NOT EXISTS automation_cancellations(owner TEXT NOT NULL,id TEXT NOT NULL,at INTEGER NOT NULL,PRIMARY KEY(owner,id),FOREIGN KEY(owner,id) REFERENCES automations(owner,id))')
  db.exec("CREATE TABLE IF NOT EXISTS hibernate_state(owner TEXT PRIMARY KEY,enabled INTEGER NOT NULL,version INTEGER NOT NULL,changed_at INTEGER NOT NULL,hosts TEXT NOT NULL)")
  db.exec("CREATE TABLE IF NOT EXISTS receiver_boots(owner TEXT NOT NULL,boot TEXT NOT NULL,generation INTEGER NOT NULL,PRIMARY KEY(owner,boot),UNIQUE(owner,generation)); CREATE TABLE IF NOT EXISTS restart_holds(owner TEXT PRIMARY KEY,boot TEXT NOT NULL,held_at INTEGER NOT NULL,cleared_at INTEGER); CREATE TABLE IF NOT EXISTS restart_requests(owner TEXT NOT NULL,request TEXT NOT NULL,boot TEXT NOT NULL,PRIMARY KEY(owner,request))")
+ // Old databases retain live holds; a nullable identity keeps migration non-destructive.
+ if(!db.prepare('PRAGMA table_info(restart_holds)').all().some(c=>c.name==='hold_id'))db.exec('ALTER TABLE restart_holds ADD COLUMN hold_id TEXT')
  const sql=(q,...a)=>db.prepare(q).run(...a)
  const one=(q,...a)=>db.prepare(q).get(...a)
  const all=(q,...a)=>db.prepare(q).all(...a)
@@ -79,6 +81,12 @@ export function createAutomationStore(path,{clock=Date.now}={}){
  const suspended=owner=>hibernateRow(owner)?.enabled===1||restartHeld(owner)
  const bootId=x=>typeof x==='string'&&/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(x)
  const currentBoot=owner=>one('SELECT * FROM receiver_boots WHERE owner=? ORDER BY generation DESC LIMIT 1',owner)
+ const holdIdentity=row=>row?(row.hold_id??('legacy:'+row.boot+':'+row.held_at)):null
+ function restartHoldState(owner,{bootId:boot}){
+  if(!bootId(boot))fail('Invalid receiver boot identity')
+  const row=restartHoldRow(owner),current=currentBoot(owner)?.boot===boot
+  return {held:row?.cleared_at===null,bootId:boot,current,holdId:holdIdentity(row),heldAt:row?.held_at??null}
+ }
  function receiverBoot(owner,{bootId:boot}){
   if(!bootId(boot))fail('Invalid receiver boot identity')
   return atomic(()=>{
@@ -92,20 +100,16 @@ export function createAutomationStore(path,{clock=Date.now}={}){
   return atomic(()=>{
    if(currentBoot(owner)?.boot!==boot)fail('Receiver boot superseded')
    const previous=one('SELECT * FROM restart_requests WHERE owner=? AND request=?',owner,request)
-   if(previous&&previous.boot!==boot)return {held:false,duplicate:true}
-   if(!previous)sql('INSERT INTO restart_requests VALUES(?,?,?)',owner,request,boot)
    const row=restartHoldRow(owner),now=clock()
-   if(row?.boot!==boot||row.cleared_at!==null)sql('INSERT INTO restart_holds VALUES(?,?,?,NULL) ON CONFLICT(owner) DO UPDATE SET boot=excluded.boot,held_at=excluded.held_at,cleared_at=NULL',owner,boot,now)
+   // Retries are observational, including after a same-boot cancellation.
+   if(previous)return {held:previous.boot===boot&&row?.boot===boot&&row.cleared_at===null,duplicate:true}
+   sql('INSERT INTO restart_requests VALUES(?,?,?)',owner,request,boot)
+   if(row?.boot!==boot||row.cleared_at!==null)sql('INSERT INTO restart_holds(owner,boot,held_at,cleared_at,hold_id) VALUES(?,?,?,NULL,?) ON CONFLICT(owner) DO UPDATE SET boot=excluded.boot,held_at=excluded.held_at,cleared_at=NULL,hold_id=excluded.hold_id',owner,boot,now,randomUUID())
    sql("UPDATE automation_runs SET state='discarded',error='Receiver restart requested',updated=? WHERE owner=? AND state='queued' AND json_extract(schedule,'$.kind')<>'once'",now,owner)
-   return {held:true,duplicate:!!previous,bootId:boot}
+   return {held:true,duplicate:false,bootId:boot,holdId:holdIdentity(restartHoldRow(owner))}
   })
  }
- function receiverReady(owner,{bootId:boot}){
-  if(!bootId(boot))fail('Invalid receiver boot identity')
-  return atomic(()=>{
-   if(currentBoot(owner)?.boot!==boot)fail('Receiver boot superseded')
-   const hold=restartHoldRow(owner),now=clock()
-   if(hold?.cleared_at===null&&hold.boot!==boot){
+ function clearRestartHold(owner,hold,now){
     sql('UPDATE restart_holds SET cleared_at=? WHERE owner=?',now,owner)
     // A valid queued one-time request keeps its identity and receives its
     // normal queue grace after the healthy restart. Its original schedule
@@ -119,7 +123,23 @@ export function createAutomationStore(path,{clock=Date.now}={}){
      const nextAt=resumeAt(JSON.parse(r.schedule),r.next_at,r.ordinal,now)
      sql('UPDATE automations SET next_at=?,updated=? WHERE owner=? AND id=?',nextAt,now,owner,r.id)
     }
-   }
+ }
+ function cancelRestartHold(owner,{bootId:boot,holdId}){
+  if(!bootId(boot)||typeof holdId!=='string'||!holdId||holdId.length>100)fail('Invalid restart hold identity')
+  return atomic(()=>{
+   if(currentBoot(owner)?.boot!==boot)fail('Receiver boot superseded')
+   const hold=restartHoldRow(owner)
+   if(!hold||hold.boot!==boot||holdIdentity(hold)!==holdId)fail('Restart hold changed')
+   if(hold.cleared_at===null)clearRestartHold(owner,hold,clock())
+   return {...restartHoldState(owner,{bootId:boot}),cancelled:true}
+  })
+ }
+ function receiverReady(owner,{bootId:boot}){
+  if(!bootId(boot))fail('Invalid receiver boot identity')
+  return atomic(()=>{
+   if(currentBoot(owner)?.boot!==boot)fail('Receiver boot superseded')
+   const hold=restartHoldRow(owner),now=clock()
+   if(hold?.cleared_at===null&&hold.boot!==boot)clearRestartHold(owner,hold,now)
    return {bootId:boot,ready:true,restartHeld:restartHeld(owner)}
   })
  }
@@ -261,7 +281,7 @@ export function createAutomationStore(path,{clock=Date.now}={}){
  }
  const history=(owner,id)=>all('SELECT * FROM automation_runs WHERE owner=? AND automation=? ORDER BY due DESC,id DESC',owner,id)
  const unresolved=owner=>all("SELECT * FROM automation_runs WHERE owner=? AND state IN ('dispatching','accepted','uncertain') ORDER BY due",owner)
- return {save,cancel,list,due,event,claim,report,history,unresolved,hibernateState,hibernateSet,hibernateReport,receiverBoot,holdForRestart,receiverReady,close:()=>db.close()}
+ return {save,cancel,list,due,event,claim,report,history,unresolved,hibernateState,hibernateSet,hibernateReport,receiverBoot,holdForRestart,receiverReady,restartHoldState,cancelRestartHold,close:()=>db.close()}
 }
 
 

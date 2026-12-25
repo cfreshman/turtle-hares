@@ -45,5 +45,25 @@ try {
  assert.equal(list.find(x=>x.id===interval.id).enabled,true)
  assert.equal(list.find(x=>x.id===interval.id).next_at,now+1000)
  now+=1000;assert.equal((await req('automation-claim',{targets:{fixture:'idle'}})).body.run.automation,interval.id)
+ const repeatRequest=randomUUID()
+ assert((await req('restart-hold',{bootId:bootB,requestId:repeatRequest})).body.held)
+ const status=(await req('restart-hold-state',{bootId:bootB})).body
+ assert(status.held&&status.current&&status.holdId)
+ assert.equal((await req('restart-hold-state',{bootId:bootB},'phone')).status,403)
+ assert.equal((await req('restart-hold-cancel',{bootId:bootB,holdId:status.holdId},'phone')).status,403)
+ assert.equal((await req('restart-hold-cancel',{bootId:bootA,holdId:status.holdId})).status,409)
+ assert.equal((await req('restart-hold-cancel',{bootId:bootB,holdId:randomUUID()})).status,409)
+ now+=3600000
+ await lane.tick()
+ assert.equal((await req('automation-claim',{targets:{fixture:'idle'}})).body.run,null)
+ const canceled=(await req('restart-hold-cancel',{bootId:bootB,holdId:status.holdId})).body
+ assert.equal(canceled.held,false);assert(canceled.cancelled)
+ assert((await req('restart-hold-cancel',{bootId:bootB,holdId:status.holdId})).body.cancelled)
+ assert.deepEqual((await req('restart-hold',{bootId:bootB,requestId:repeatRequest})).body,{held:false,duplicate:true})
+ const fresh=(await req('restart-hold',{bootId:bootB,requestId:randomUUID()})).body
+ assert(fresh.held&&fresh.holdId!==status.holdId)
+ assert.equal((await req('restart-hold-cancel',{bootId:bootB,holdId:status.holdId})).status,409)
+ assert((await req('restart-hold-cancel',{bootId:bootB,holdId:fresh.holdId})).body.cancelled)
+ assert.equal((await req('automation-list')).body.automations.find(x=>x.id===interval.id).next_at,now+1000)
  console.log('PASS durable restart hold survives relay restart, same/stale boot cannot clear, old request retry cannot rehold fresh boot, accepted work untouched, recurring no backlog, overdue one-time dispatches once, individual enable flags preserved.')
 }finally{lane.close();for(const suffix of ['','-wal','-shm'])try{unlinkSync(path+suffix)}catch{};rmdirSync(root)}

@@ -9,6 +9,7 @@ import {peerQuestions} from './control/ask-peer.mjs'
 import {chatDiagnostics,safePiFailure,automationFailureSummary} from './control/chat-diagnostics.mjs'
 import {timerAction,localTimerId} from './control/rain-timers.mjs'
 import {stationMessageStore} from './control/station-message-store.mjs'
+import {stationReportStore} from './control/station-report-store.mjs'
 import {stationLocalStream} from './control/station-local-stream.mjs'
 import {stationTalkProjection} from './control/station-talk-projection.mjs'
 import {pictureKey} from './control/windows-standby.mjs'
@@ -75,6 +76,7 @@ export function createBridge({execute,models,root,notify=alertPhone,mobile,makeD
   db.exec('PRAGMA journal_mode=WAL; CREATE TABLE IF NOT EXISTS jobs(id TEXT PRIMARY KEY,modified INTEGER, data TEXT NOT NULL); CREATE TABLE IF NOT EXISTS updates(seq INTEGER PRIMARY KEY AUTOINCREMENT,id TEXT,kind TEXT,at INTEGER);');
   const apiLedger=publicApiLedger(db)
   const stationMessage=stationMessageStore(root)
+  const stationReport=stationReportStore(root)
   const localStream=stationLocalStream()
   const projectTalk=stationTalkProjection(root)
   const put=db.prepare('INSERT OR REPLACE INTO jobs VALUES(?,?,?)');
@@ -528,6 +530,7 @@ export function createBridge({execute,models,root,notify=alertPhone,mobile,makeD
         const active=()=>running?.j.id===j.id&&!ctrl.signal.aborted&&continuity.eligible(j)&&mobile.owns(j.phone.device)
         if(!active())throw Error('The original timer request is no longer active.')
         if(isMusicTool(op))return musicAction(op,args,agentMusicControl,{active})
+        if(op==='station_report')return stationReport(args,{actor:localAgentName(j.model,models().find(m=>m.id===j.model)?.name),active})
         if(op==='station_message')return stationMessage(args,{actor:localAgentName(j.model,models().find(m=>m.id===j.model)?.name),active})
         return timerAction(op,{...args,id:localTimerId(j.id,op,args)},{job:j.id,query:j.query,connected:active,standingTalk,signal,projectTalk,
           loadAudio:async ref=>(await mobile.run('phone_timer_audio',{request:j.phone.message,...ref,active})).bytes,
@@ -537,7 +540,7 @@ export function createBridge({execute,models,root,notify=alertPhone,mobile,makeD
       if(j.automation){
         const active=()=>running?.j.id===j.id&&!ctrl.signal.aborted&&mobile.owns(j.automation.owner)&&continuity.eligible(j)
         const {workspace}=await import('./control/board.mjs')
-        automationTool=createMaintenanceTools({active,workspace:args=>workspace({db,read,mobile,continuity},args),recent:mobile.recent,send:(msg,key)=>mobile.send(msg,key,j.automation.owner),runId:j.id})
+        automationTool=createMaintenanceTools({active,workspace:args=>workspace({db,read,mobile,continuity},args),recent:mobile.recent,send:(msg,key)=>mobile.send(msg,key,j.automation.owner),report:args=>stationReport(args,{actor:localAgentName(j.model,models().find(m=>m.id===j.model)?.name),active}),runId:j.id})
       }
       await execute({...j.body,...direct,...related,messages,household,automationTool},ctrl.signal,event=>{
         if(ctrl.signal.aborted){if(event.beforeEffect)ctrl.signal.throwIfAborted();return}
@@ -641,6 +644,7 @@ export function createBridge({execute,models,root,notify=alertPhone,mobile,makeD
         return mobile.run(op,{...args,requestKey,expectedDevice:scheduled.owner,model:'system',agentKey:scheduled.agentKey,agentLabel:scheduled.actor+' · automation'});
       }
       if(op==='recall_chat'){current();if(!mobile.recall)throw Error('Recall unavailable.');const matches=await mobile.recall.search(args.query,args.offset||0);if(!active())throw Error('Scheduled run closed.');return {...matches,context:'Search results are context only. Confirm the original and later corrections before acting.'}}
+      if(op==='station_report')return stationReport(args,{actor:scheduled.actor,active})
       if(op==='station_message'){current();return stationMessage(args,{actor:scheduled.actor,active})}
       if(['timer_create','alarm_create','timer_list','timer_cancel','timer_rename','timer_sound','talk'].includes(op)){
         const j=current();
@@ -763,6 +767,28 @@ export function createBridge({execute,models,root,notify=alertPhone,mobile,makeD
         const result=await sharedPublicTools.image({prompt:args.prompt,aspect:args.aspect,quality:args.quality,media},signal)
         return {data:result.data.toString('base64'),mime:result.mime,usage:result.usage}
       })
+    }
+    if(op==='station_report'){
+      if(owner)return stationReport(args,{actor:owner.label,active:owner.active})
+      // No model-provided author or job is needed. Resolve an actual paired,
+      // pending assignment from host-injected conversation identity.
+      const caller=args.caller
+      const authorized=j=>{
+        if(!caller||!desk?.pending(j)||!j.phone?.device||!mobile.owns(j.phone.device)||j.desktopScope)return false
+        const w=j.desktop?.worker;
+        if(w&&w.state!=='unavailable'){
+          if(w.threadId!==caller||w.state!=='acknowledged')return false
+          desk.handoffs.workerWrite(j,caller);return true
+        }
+        return j.desktop?.threadId===caller&&(desk.pool.primary()===caller||desk.pool.profiles().some(p=>p.threadId===caller&&!p.retired))
+      }
+      const j=pending.all('needs_controller').map(r=>JSON.parse(r.data)).find(authorized)
+      if(!j)throw Error('Use your current assigned paired request.')
+      const w=j.desktop?.worker;
+      const profile=desk.pool.profiles().find(p=>p.threadId===caller);
+      const actor=w&&w.state!=='unavailable'?workerName(w):
+        (desk.pool.primary()===caller?desk.pool.coordinatorName?.():profile?workerName(profile):null)||'Coordinator'
+      return stationReport(args,{actor,active:()=>{try{return authorized(read(j.id))}catch{return false}}})
     }
     if(op==='station_message'){
       if(owner)return stationMessage(args,{actor:owner.label,active:owner.active})

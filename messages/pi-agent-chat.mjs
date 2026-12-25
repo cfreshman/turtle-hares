@@ -98,7 +98,7 @@ export function piAgentChat({db,identity,send,readImages,activity,work,leaseLoca
  function beginPublic(operation,p,owner,job){
    if(p.runtime!=='durable')return;
    try{operation.publicActivity=publicActivity?.begin(owner,p.id,()=>valid(owner));}catch{}
-   const stream=stationLocalStream({modelId:p.model,...(p.model==='glimmer'?{}:{path:null}),onPublicEvent:event=>operation.publicActivity?.append(event)});
+   const stream=stationLocalStream({modelId:p.model,onPublicEvent:event=>operation.publicActivity?.append(event)});
    if(stream.begin({...job,model:p.model}))operation.station=stream;
  }
  function observed(runtime,p,operation){return observePublicPiRuntime(runtime,p,operation.station?event=>operation.station.observe(event):undefined)}

@@ -31,7 +31,10 @@ export function makeNeutrinoRelay({keyFile,port=PORT,clock=Date.now,managementRo
   if(req.method==='GET'&&req.url==='/health'){json(res,200,state());return}
   if(req.method!=='POST'||req.url!=='/v1/chat/completions'||req.headers['content-type']?.split(';')[0]!=='application/json'){json(res,404,{error:'Not found'});return}
   if(!state().available||job){json(res,503,{error:'Mac model unavailable or busy'});return}
-  try{const input=await body(req);if(input.model!==MODEL||input.stream!==true||!Array.isArray(input.messages)||!input.messages.length||job||!state().available)throw Error('Invalid local model request');
+  try{const input=await body(req);if(input.model!==MODEL||input.stream!==true||!Array.isArray(input.messages)||!input.messages.length)throw Error('Invalid local model request');
+   // Another request may have claimed the single engine while this body was read.
+   // This is transient availability, not a malformed provider request.
+   if(job||!state().available){json(res,503,{error:'Mac model unavailable or busy'});return}
    const j={id:randomUUID(),input,res,worker:null,seq:0,lastAt:clock()};job=j;
    res.writeHead(200,{'Content-Type':'text/event-stream','Cache-Control':'no-store','Connection':'keep-alive'});res.flushHeaders();
    res.once('close',()=>{if(job===j)job=null});

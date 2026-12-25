@@ -6,7 +6,9 @@ export const isLocalPiProfile=p=>p?.runtime==='durable'&&(p.provider===LOCAL_PI_
 export const validPiProvider=p=>p?.provider==='openrouter'||isLocalPiProfile(p);
 export function localCompaction(contextWindow){
  if(!Number.isSafeInteger(contextWindow)||contextWindow<2048)throw Error('Invalid local context window.');
- return {reserveTokens:Math.floor(contextWindow/4),keepRecentTokens:Math.floor(contextWindow/3),backgroundTokens:Math.floor(contextWindow/4)};
+ // Both local model engines serve one request at a time. Native blocking
+ // compaction preserves the full context capacity without competing inference.
+ return {reserveTokens:Math.floor(contextWindow/4),keepRecentTokens:Math.floor(contextWindow/3),backgroundTokens:0};
 }
 export async function createLocalPiRuntime(pi,ai,lease,observe){
  const model=lease?.model||'glimmer',remote=model==='neutrino-2',provider=remote?MAC_PI_PROVIDER:LOCAL_PI_PROVIDER;

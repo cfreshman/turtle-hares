@@ -172,6 +172,16 @@ async function restartOperatorWrapUp(id){
  const result=await restartWrapUp(id)
  return {...result,automationHold:true}
 }
+async function cancelOperatorWindDown(){
+ const owner=await registerReceiverBoot();
+ const state=await mobile.automationApi('restart-hold-state',{bootId:receiverBootId});
+ if(state?.current!==true||state.bootId!==receiverBootId||mobile.currentDevice()!==owner||typeof state.held!=='boolean')throw Error('Could not verify the current receiver wind-down hold.');
+ if(!state.held)return {...state,cancelled:false,restart:false};
+ if(typeof state.holdId!=='string'||!state.holdId)throw Error('Could not verify the current hold identity.');
+ const result=await mobile.automationApi('restart-hold-cancel',{bootId:receiverBootId,holdId:state.holdId});
+ if(result?.current!==true||result.bootId!==receiverBootId||result.held!==false||result.cancelled!==true||result.holdId!==state.holdId||mobile.currentDevice()!==owner)throw Error('Wind-down cancellation was not confirmed.');
+ return {...result,restart:false};
+}
 let lastInitialRecovery=false,remoteHibernate=null;
 const remotePending=()=>[{id:'macbroke',label:'Macbroke',state:'pending'},{id:'macold',label:'Macold',state:'pending'}]
 function remoteForMode(mode){
@@ -349,6 +359,8 @@ const server=http.createServer(async(req,res)=>{
         try{
           const request=JSON.parse(text)
           if(request.op==='restart_wrapup'){if(Object.keys(request).some(k=>!['op','requestId'].includes(k)))throw Error('Unexpected operator fields.');return json(res,await restartOperatorWrapUp(request.requestId))}
+          if(request.op==='restart_wrapup_cancel'){if(Object.keys(request).some(k=>k!=='op'))throw Error('Unexpected operator fields.');return json(res,await cancelOperatorWindDown())}
+          if(request.op==='operator_agent_stop'){if(Object.keys(request).some(k=>!['op','selector','stopToken'].includes(k)))throw Error('Unexpected operator fields.');return json(res,await mobile.stopPiForOperator({selector:request.selector,stopToken:request.stopToken}))}
           if(request.op==='test_local_route'){
             if(request.example==='context'){
               if(active)throw Error('The local engine is busy.')

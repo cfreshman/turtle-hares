@@ -16,6 +16,8 @@ import {recordingArchiveSummary} from './recording-summary.mjs';
 import {iiiRSS} from './iii-rss.mjs';
 const iiiFeed=iiiRSS();
 import {readStationMessage} from './station-message-read.mjs';
+import {readStationReports} from '../../control/station-report-store.mjs';
+import {stationProjectionPath,selectStationProjection} from '../../control/station-local-stream.mjs';
 import {readStationTalk} from '../../control/station-talk-projection.mjs';
 import {rainTimers} from '../../control/rain-timers.mjs';
 import {readProviderUsage} from '../../control/provider-usage.mjs';
@@ -58,10 +60,14 @@ function mergeTalkProjection(observed,localProjection){
 
 
 // Dedicated local read-only projection. Never consume model logs or raw tool payloads.
-async function readGlimmerEvents(){
- let file;try{file=await open(join(here,'..','..','work','glimmer-station-events.json'),'r');const info=await file.stat();if(!info.isFile()||info.size>65536)return {events:[]};const buffer=Buffer.alloc(info.size);const {bytesRead}=await file.read(buffer,0,buffer.length,0);if(bytesRead!==info.size)return {events:[]};const value=JSON.parse(buffer.toString('utf8'));const now=Date.now();if(!Array.isArray(value.events))return {events:[]};
- return {run:typeof value.run==='string'&&/^[\w.:-]{1,160}$/.test(value.run)?value.run:null,events:value.events.slice(-40).filter(e=>e&&typeof e.id==='string'&&/^[\w.:-]{1,160}$/.test(e.id)&&Number.isFinite(e.at)&&e.at>now-600000&&e.at<=now+5000&&['output','tool','status'].includes(e.kind)&&typeof e.text==='string'&&e.text.trim()).map(e=>({id:e.id,at:e.at,kind:e.kind,text:e.text.replace(/\r\n?/g,'\n').replace(/[\x00-\x09\x0b-\x1f\x7f]/g,' ').slice(0,240)}))};
- }catch{return {events:[]}}finally{await file?.close().catch(()=>{})}
+let stationProjection='glimmer';
+async function readStationEvents(){
+ const selection=selectStationProjection(agents,stationProjection);const selectedModel=selection.modelId;stationProjection=selectedModel;
+ const meta={source:selectedModel,active:selection.active,label:selection.label};
+ if(!selection.verified)return {...meta,events:[]};
+ let file;try{file=await open(stationProjectionPath(selectedModel),'r');const info=await file.stat();if(!info.isFile()||info.size>65536)return {...meta,events:[]};const buffer=Buffer.alloc(info.size);const {bytesRead}=await file.read(buffer,0,buffer.length,0);if(bytesRead!==info.size)return {...meta,events:[]};const value=JSON.parse(buffer.toString('utf8'));const now=Date.now();if(value.modelId!==selectedModel||!Array.isArray(value.events)||!selection.active&&value.run!==null)return {...meta,events:[]};
+ return {...meta,run:typeof value.run==='string'&&/^[\w.:-]{1,160}$/.test(value.run)?value.run:null,events:value.events.slice(-40).filter(e=>e&&typeof e.id==='string'&&/^[\w.:-]{1,160}$/.test(e.id)&&Number.isFinite(e.at)&&e.at>now-600000&&e.at<=now+5000&&['output','tool','status'].includes(e.kind)&&typeof e.text==='string'&&e.text.trim()).map(e=>({id:e.id,at:e.at,kind:e.kind,text:e.text.replace(/\r\n?/g,'\n').replace(/[\x00-\x09\x0b-\x1f\x7f]/g,' ').slice(0,240)}))};
+ }catch{return {...meta,events:[]}}finally{await file?.close().catch(()=>{})}
 }
 
 const shared=new Set(['/api/audio','/api/features','/ambient.png','/particle.vert','/particle.frag','/font-sans.woff2','/font-mono.ttf','/logo.svg']);
@@ -93,10 +99,10 @@ http.createServer(async(req,res)=>{
   if(typeof generation!=='string'||!(/^(?:0|[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12})$/i.test(generation)))throw Error('Invalid Station reload generation');
   data=Buffer.from(JSON.stringify({generation}));type='application/json';
  }
- else if(u.pathname==='/api/glimmer'){data=Buffer.from(JSON.stringify(await readGlimmerEvents()));type='application/json'}
+ else if(u.pathname==='/api/glimmer'){data=Buffer.from(JSON.stringify(await readStationEvents()));type='application/json'}
  else if(u.pathname==='/api/iii'){const entry=iiiFeed();data=Buffer.from(JSON.stringify(entry));type='application/json'}
  else if(sources.has(u.pathname)){const f=sources.get(u.pathname);data=await readFile(join(here,f));type=mimes[f]}
- else if(u.pathname==='/api/status'){const r=await fetch(base+'/api/status',{redirect:'error',signal:AbortSignal.timeout(4000)});if(!r.ok)throw Error();const j=await r.json();if(j.board?.value)j.board.value.oldest=attention.value;j.boardAttention={at:attention.at,error:attention.error};j.agents=agents;j.providerUsage=providerUsage;j.recordings=recordings;j.stationMessage={value:await readStationMessage(local),at:Date.now(),error:false};data=Buffer.from(JSON.stringify(j));type='application/json'}
+ else if(u.pathname==='/api/status'){const r=await fetch(base+'/api/status',{redirect:'error',signal:AbortSignal.timeout(4000)});if(!r.ok)throw Error();const j=await r.json();if(j.board?.value)j.board.value.oldest=attention.value;j.boardAttention={at:attention.at,error:attention.error};j.agents=agents;j.providerUsage=providerUsage;j.recordings=recordings;j.stationMessage={value:await readStationMessage(local),at:Date.now(),error:false};try{j.stationReports=await readStationReports(local)}catch{j.stationReports=[]}data=Buffer.from(JSON.stringify(j));type='application/json'}
  else if(u.pathname==='/api/features'&&wantsFeatureStream(req)){proxyFeatureStream(res);return}
 else if(u.pathname==='/api/audio'){
  const r=await fetch(base+'/api/audio',{redirect:'error',signal:AbortSignal.timeout(4000)});if(!r.ok)throw Error();

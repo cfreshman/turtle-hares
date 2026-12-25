@@ -25,7 +25,7 @@ export async function readAgentRoster(request=fetch){
   else if(s==='Waiting for input'){state='attention';status=s}
   else if(['No open requests','Ready','Connected','Loaded','On disk','Listening'].includes(s)){state='idle';status=s==='No open requests'?'No requests':s}
   else if(row.busy){state='open';status='In progress reported'}
-  const item={name,host,state,status};rows.push(item);if(state==="active")activeKeys.push({actor:key,item})
+  const stationModel=key.startsWith('pi/')&&row.localModel===true?(row.provider==='th-local-llama'&&row.model==='glimmer'?'glimmer':row.provider==='th-mac-neutrino'&&row.model==='neutrino-2'?'neutrino-2':null):null;const item={name,host,state,status,...(stationModel?{stationModel}:{})};rows.push(item);if(state==="active")activeKeys.push({actor:key,item})
  }
  const order={active:0,attention:1,open:2,idle:3,offline:4,unknown:5};
  rows.sort((a,b)=>order[a.state]-order[b.state]||a.name.localeCompare(b.name)||String(a.host).localeCompare(String(b.host)));

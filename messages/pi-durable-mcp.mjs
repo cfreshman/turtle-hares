@@ -8,6 +8,7 @@ import {validPiProvider} from './pi-local-provider.mjs';
 const require=createRequire(import.meta.url);
 const uuid=id=>typeof id==='string'&&/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(id);
 import {directThTool,thModelToolName,formatToolIndex} from './pi-tool-index.mjs';
+import {piProjectMemory} from './pi-project-memory.mjs';
 
 export async function openExistingThMcp(profile,{signal,automationRun}={}){
  if(!uuid(profile?.id)||!validPiProvider(profile))throw Error('Configured Pi identity required.');
@@ -53,6 +54,16 @@ export async function createScopedDurableMcp({sdk,pi,client,profile,owner,isCurr
    }
    throw Error('No current paired assignment authorizes that tool call.');
  }
+ const projectMemory=piProjectMemory({
+   authorize:()=>authorized({}),
+   async loadCore(){
+     if(!catalog.some(def=>def.name==='memory_core'))throw Error('Core memory tool unavailable.');
+     const result=await client.callTool({name:'memory_core',arguments:{}},undefined,{signal,timeout:10000});
+     if(result.isError)throw Error('Core memory unavailable.');
+     const value=result.structuredContent??JSON.parse(result.content?.find(item=>item.type==='text')?.text||'{}');
+     return value.items;
+   }
+ });
  const tools=catalog.map(def=>sdk.defineTool({
    name:thModelToolName(def.name),description:def.description,parameters:def.inputSchema,...(directThTool(def.name)?{}:{deferred:true}),callers:['model'],replay:'unsafe',
    async execute(args,api,context){
@@ -60,6 +71,8 @@ export async function createScopedDurableMcp({sdk,pi,client,profile,owner,isCurr
      note(def.name,'running');let result;
      try{const selected=selectClient?await selectClient(def.name,args):client;if(!selected)throw Error('No current tool route.');result=await selected.callTool({name:def.name,arguments:args},undefined,{signal:context.abortSignal,timeout:1800000});note(def.name,'complete',result.isError!==true)}catch(error){note(def.name,'complete',false);throw error}
      check();context.abortSignal?.throwIfAborted();
+     if(!result.isError&&['memory_put','memory_forget'].includes(def.name))projectMemory.refreshCore();
+     if(def.name==='read_local_task')result=projectMemory.omitDuplicateCore(result);
      const output=(result.content||[]).map(item=>item.type==='text'?{type:'text',text:item.text}:
        item.type==='image'&&['image/jpeg','image/png','image/webp','image/gif'].includes(item.mimeType)?{type:'image',mimeType:item.mimeType,data:item.data}:
        item.type==='audio'?{type:'text',text:JSON.stringify({audioMimeType:item.mimeType,bytes:Math.floor((item.data?.length||0)*3/4),note:'Audio artifact returned by the existing tool; use its delivery operation or saved artifact path.'})}:{type:'text',text:'Unsupported MCP output omitted.'});
@@ -99,6 +112,6 @@ export async function createScopedDurableMcp({sdk,pi,client,profile,owner,isCurr
  });
  const registry=sdk.createRegistry();
  registry.install(sdk.defineExtension({name:'turtle-hares-development',tools:development}));
- registry.install(sdk.defineExtension({name:'turtle-hares-shared',tools:[...tools,toolSearch],sections:[{key:'tool_index',render:({agent})=>formatToolIndex([...agent.tools,...agent.deferred])}]}));
+ registry.install(sdk.defineExtension({name:'turtle-hares-shared',tools:[...tools,toolSearch],sections:[...projectMemory.sections,{key:'tool_index',render:({agent})=>formatToolIndex([...agent.tools,...agent.deferred])}]}));
  return {registry,scope:catalog.map(d=>d.name),development:development.map(d=>d.name),verifiedExistingPipeline:development.length>=7&&catalog.length>0};
 }

@@ -4,6 +4,7 @@ import {requestPriority} from './control/request-guidance.mjs'
 import {decide,jevTool,jevEnabled,copiesContext} from './control/jev.mjs';
 import {runSnippet} from './sandbox.mjs';
 import {localTimerTools,isTimerTool} from './control/rain-timers.mjs';
+const stationReportTool={type:'function',function:{name:'station_report',description:"Publish a concise, substantive factual report from your current work to the Station news ticker. Report actual findings, outcomes or important developments only when worthwhile. Your identity and timestamp are supplied by the system.",parameters:{type:'object',properties:{text:{type:'string',minLength:1}},required:['text'],additionalProperties:false}}};
 const stationMessageTool={type:'function',function:{name:'station_message',description:'Read, set or clear the one current Station display message. Read current author, text and importance when useful. Set plain text and integer importance 0-100; clear removes the current message. No automatic arbitration.',parameters:{type:'object',properties:{action:{type:'string',enum:['read','set','clear']},text:{type:'string',minLength:1,maxLength:1200},importance:{type:'integer',minimum:0,maximum:100}},required:['action'],additionalProperties:false}}};
 const define=(name,description,key,desc)=>({type:'function',function:{name,description,
   parameters:{type:'object',properties:{[key]:{type:'string',description:desc}},required:[key],additionalProperties:false}}});
@@ -16,7 +17,7 @@ const tools=[
 export function chatTools(body){
   if(typeof body.automationTool==='function')return automationTools;
   if(body.files||body.preview||body.comparing||body.trial)return;
-  const household=typeof body.household==='function'&&!body.workerTurn?[...localTimerTools,stationMessageTool,...musicTools]:[];
+  const household=typeof body.household==='function'&&!body.workerTurn?[...localTimerTools,stationMessageTool,stationReportTool,...musicTools]:[];
   if(body.haresTeam)return household.length?household:undefined;
   const local=[...(body.interactive&&!body.workerTurn?tools:[]),...household];
   if(jevEnabled(body)){
@@ -96,14 +97,14 @@ export async function withTools(options,infer){
       if(maintenance&&automationTool(name)){
         let result;
         try{
-          if(name==='automation_table_save'||name==='automation_contribute')send({beforeEffect:true});
+          if(name==='automation_table_save'||name==='automation_contribute'||name==='station_report')send({beforeEffect:true});
           result={ok:true,...await body.automationTool(name,args,signal)}
         }catch(e){signal.throwIfAborted();result={ok:false,error:String(e.message||e)}}
         send({stationTool:{name,ok:result.ok!==false}});
         messages.push({role:'tool',tool_call_id:c.id,name,content:JSON.stringify(result)})
         continue;
       }
-      if((isTimerTool(name)||name==='station_message'||isMusicTool(name))&&typeof body.household==='function'){
+      if((isTimerTool(name)||name==='station_message'||name==='station_report'||isMusicTool(name))&&typeof body.household==='function'){
         let result;
         try{result={ok:true,...await body.household(name,args,signal)}}catch(e){signal.throwIfAborted();result={ok:false,error:String(e.message||'Rain timers unavailable').slice(0,200)}}
         send({stationTool:{name,ok:result.ok!==false}});

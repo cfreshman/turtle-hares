@@ -16,4 +16,16 @@ export function createRestartWrapUp({folder,native,pi,unsupported=async()=>[],cl
 export async function requestRestartWrapUp(id=randomUUID(),{fetcher=fetch,base='http://127.0.0.1:3210'}={}){
  if(!uuid(id))throw Error('A stable operator request UUID is required.');const ping=await fetcher(base+'/api/ping',{signal:AbortSignal.timeout(5000),redirect:'error'});if(!ping.ok)throw Error('Receiver unavailable.');const info=await ping.json();if(info.app!=='orbit-local-v1'||typeof info.key!=='string')throw Error('Wrong receiver.');const r=await fetcher(base+'/api/bridge',{method:'POST',headers:{'Content-Type':'application/json','X-Orbit-Key':info.key},body:JSON.stringify({op:'restart_wrapup',requestId:id}),redirect:'error'});if(!r.ok)throw Error('Wrap-up dispatch unavailable or unconfirmed; retry with the same request ID '+id+'.');return r.json()
 }
-if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href){const id=process.argv[2]||randomUUID();requestRestartWrapUp(id).then(result=>console.log(JSON.stringify(result,null,2)),error=>{console.error('Wrap-up request '+id+' unconfirmed: '+error.message);process.exitCode=1})}
+/** Explicit operator reversal of admissions hold only; no advisory is recalled. */
+export async function requestCancelWindDown({fetcher=fetch,base='http://127.0.0.1:3210'}={}){
+ const ping=await fetcher(base+'/api/ping',{signal:AbortSignal.timeout(5000),redirect:'error'});if(!ping.ok)throw Error('Receiver unavailable.');
+ const info=await ping.json();if(info.app!=='orbit-local-v1'||typeof info.key!=='string')throw Error('Wrong receiver.');
+ const r=await fetcher(base+'/api/bridge',{method:'POST',headers:{'Content-Type':'application/json','X-Orbit-Key':info.key},body:JSON.stringify({op:'restart_wrapup_cancel'}),redirect:'error'});
+ if(!r.ok)throw Error('Wind-down cancellation unavailable or unconfirmed. Check receiver status.');
+ return r.json()
+}
+if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href){
+ const arg=process.argv[2],cancel=arg==='cancel',id=arg||randomUUID();
+ const call=cancel?requestCancelWindDown():requestRestartWrapUp(id);
+ call.then(result=>console.log(JSON.stringify(result,null,2)),error=>{console.error((cancel?'Wind-down cancellation':'Wrap-up request '+id)+' unconfirmed: '+error.message);process.exitCode=1})
+}

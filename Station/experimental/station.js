@@ -62,8 +62,8 @@ if(outputRoot){const left=document.createElement('div'),right=document.createEle
 const $=id=>document.getElementById(id),txt=(id,v)=>{$(id).textContent=v??'—'},fmt=n=>Number.isFinite(n)?Math.round(n):'—',clip=n=>Math.min(100,Math.max(0,n));
 
 const glimmerConsole=document.createElement('section');glimmerConsole.className='glimmer-console';glimmerConsole.hidden=true;glimmerConsole.setAttribute('aria-label','Glimmer live output');
-const glimmerLines=document.createElement('div');glimmerLines.className='glimmer-lines';glimmerLines.setAttribute('role','log');glimmerConsole.append(glimmerLines);$('art-frame').append(glimmerConsole);
-const glimmerEvents=new Map(),glimmerSeen=new Map(),glimmerSourceText=new Map();let glimmerBusy=false,glimmerRun=null,glimmerThinking=null;
+const glimmerLines=document.createElement('div');glimmerLines.className='glimmer-lines';glimmerLines.setAttribute('role','log');glimmerConsole.style.display='flex';glimmerConsole.style.flexDirection='column';glimmerLines.style.height='auto';glimmerLines.style.flex='1 1 0';const glimmerAgent=document.createElement('div');glimmerAgent.className='glimmer-line';glimmerAgent.dataset.agentFooter='true';glimmerAgent.style.textAlign='right';glimmerAgent.style.opacity='.78';glimmerConsole.append(glimmerLines,glimmerAgent);$('art-frame').append(glimmerConsole);
+const glimmerEvents=new Map(),glimmerSeen=new Map(),glimmerSourceText=new Map();let glimmerBusy=false,glimmerRun=null,glimmerThinking=null,glimmerSource='glimmer';
 function glimmerWrap(text){
  // Measure the actual monospace face and visible pane, not an arbitrary character limit.
  glimmerConsole.hidden=false;const probe=document.createElement('div');probe.className='glimmer-line';probe.style.visibility='hidden';glimmerLines.append(probe);
@@ -100,7 +100,7 @@ function showGlimmerThinking(active){
  glimmerLines.append(glimmerThinking)
 }
 async function pollGlimmer(){
- if(stationSuspended()||glimmerBusy)return;glimmerBusy=true;try{const response=await fetch('/api/glimmer',{cache:'no-store',signal:AbortSignal.timeout(1500)});if(!response.ok)return;const value=await response.json();const now=Date.now();if(typeof value.run==='string')glimmerRun=value.run;const projection=glimmerLogicalEvents(value,now);for(const e of projection.groups){const sourceId=(glimmerRun||'initial')+':'+e.id,text=e.text;if(glimmerSourceText.get(sourceId)===text)continue;glimmerSourceText.set(sourceId,text);const parts=glimmerWrap(text);for(const [i,part] of parts.entries()){const id=sourceId+':'+i,existing=glimmerEvents.get(id);if(existing){if(existing.el.textContent!==part){existing.el.textContent=part;existing.at=e.at;glimmerSeen.set(id,e.at)}continue}if(glimmerSeen.has(id))continue;
+ if(stationSuspended()||glimmerBusy)return;glimmerBusy=true;try{const response=await fetch('/api/glimmer',{cache:'no-store',signal:AbortSignal.timeout(1500)});if(!response.ok)return;const value=await response.json();const now=Date.now();const source=value.source==='neutrino-2'?'neutrino-2':'glimmer';if(source!==glimmerSource){for(const e of glimmerEvents.values())e.el.remove();glimmerEvents.clear();glimmerSeen.clear();glimmerSourceText.clear();glimmerInitialPhases.clear();showGlimmerThinking(false);glimmerRun=null;glimmerSource=source}const label=value.active===true&&typeof value.label==='string'?value.label:'';glimmerAgent.textContent=label;glimmerConsole.setAttribute('aria-label',label?label+' live output':'Local public activity');if(typeof value.run==='string')glimmerRun=value.run;const projection=glimmerLogicalEvents(value,now);for(const e of projection.groups){const sourceId=(glimmerRun||'initial')+':'+e.id,text=e.text;if(glimmerSourceText.get(sourceId)===text)continue;glimmerSourceText.set(sourceId,text);const parts=glimmerWrap(text);for(const [i,part] of parts.entries()){const id=sourceId+':'+i,existing=glimmerEvents.get(id);if(existing){if(existing.el.textContent!==part){existing.el.textContent=part;existing.at=e.at;glimmerSeen.set(id,e.at)}continue}if(glimmerSeen.has(id))continue;
  const el=document.createElement('div');el.className='glimmer-line';el.dataset.kind=e.kind;el.textContent=part;glimmerLines.append(el);glimmerSeen.set(id,e.at);glimmerEvents.set(id,{id,at:e.at,el});}
  }showGlimmerThinking(projection.thinking)}catch{}finally{glimmerBusy=false;renderGlimmer()}}
 void pollGlimmer();setInterval(pollGlimmer,750);
@@ -635,18 +635,25 @@ function tickerCycle(){
  track.append(group);row.append(track);
  requestAnimationFrame(()=>{
   if(!track.isConnected)return;
-  // Two identical groups long enough to cover the viewport at all offsets.
-  const base=[...group.children];let i=0;while(group.scrollWidth<row.clientWidth+140&&i<60){group.append(base[i%base.length].cloneNode(true));i++}
-  const copy=group.cloneNode(true);copy.setAttribute('aria-hidden','true');track.append(copy);
+  // A short newsfeed fits once. A longer feed retains the existing continuous crawl.
   const width=group.getBoundingClientRect().width;
+  if(!row.clientWidth||width<=row.clientWidth+1){track.style.animation='none';return}
+  const copy=group.cloneNode(true);copy.setAttribute('aria-hidden','true');track.append(copy);
   track.style.setProperty('--ticker-distance',width+'px');track.style.setProperty('--ticker-duration',Math.max(12,width/54)+'s');
  });
 }
+function tickerReports(reports,now=Date.now()){
+ const seen=new Set();
+ // Only explicitly published, server-attributed reports enter the newsfeed.
+ // Server time determines age; latest thirty remain even when older than one day.
+ return (Array.isArray(reports)?reports:[]).filter(e=>e&&Number.isSafeInteger(e.id)&&e.id>0&&Number.isSafeInteger(e.at)&&e.at>0&&typeof e.actor==='string'&&e.actor.trim()&&typeof e.text==='string'&&e.text.trim())
+  .sort((a,b)=>a.at-b.at||a.id-b.id).filter(e=>{if(seen.has(e.id))return false;seen.add(e.id);return true}).slice(-100).filter((e,i,rows)=>i>=rows.length-30||e.at>=now-86400000)
+  .map(e=>({id:e.id,at:e.at,title:e.actor+' reports:',detail:e.text}))
+}
 function renderTicker(d){
- const allowed=/^(Board lanes changed|RAM reached \d+%|VRAM reached \d+%|Local queue changed)$/;
- const rows=(Array.isArray(d.events)?d.events:[]).filter(e=>Number.isFinite(e.at)&&typeof e.title==='string'&&allowed.test(e.title)).sort((a,b)=>b.at-a.at).slice(0,6).map(e=>({at:e.at,title:e.title,detail:typeof e.detail==='string'?e.detail.slice(0,120):''}));
+ const rows=tickerReports(d.stationReports,Number.isSafeInteger(d.at)?d.at:Date.now());
  const key=JSON.stringify(rows);if(key!==tickerKey){tickerKey=key;tickerRows=rows;tickerIndex=0;tickerCycle()}
- }
+}
 let talkMotion=null,talkCurrent=null,talkQueue=[],talkSeen=new Set(),talkLive=new Map();
 function talkId(t){return typeof t.id==='string'?t.id:String(t.at)+'|'+t.text}
 function talkLabel(t){const live=talkLive.get(talkId(t));return live?.state==='pending'?'Talk / Queued':live?.state==='firing'?'Talk / In progress':'Talk'}
@@ -654,7 +661,7 @@ function nextTalk(){
  if(talkCurrent)return;
  const panel=document.querySelector('.ticker-talk'),p=$('ticker-talk-text');
  if(!talkQueue.length){
-  if(tickerStation.dataset.talkPresent!=='false'||!panel.hidden){panel.hidden=true;tickerStation.dataset.talkPresent='false';p.textContent='';requestAnimationFrame(fitAgentsLayout)}return
+  if(tickerStation.dataset.talkPresent!=='false'||!panel.hidden){panel.hidden=true;tickerStation.dataset.talkPresent='false';p.textContent='';tickerCycle();requestAnimationFrame(fitAgentsLayout)}return
  }
  const item=talkCurrent=talkQueue.shift();panel.hidden=false;tickerStation.dataset.talkPresent='true';
  txt('ticker-talk-state',talkLabel(item));txt('ticker-talk-time',ttime(item.at));txt('ticker-talk-text',item.text);

@@ -5,7 +5,7 @@ const require=createRequire(import.meta.url)
 // Installed via package.json in production; existing dependency for local fixture.
 const {WebSocketServer}=require('ws')
 const maxPayload=45_000
-const routes=new Set(['send','live','messages','status','seen','push-status','automation-list','automation-save','automation-cancel','automation-history','automation-claim','automation-report','automation-reconcile','hibernate-state','hibernate-set','hibernate-report','receiver-boot','restart-hold','receiver-ready'])
+const routes=new Set(['send','live','messages','status','seen','push-status','automation-list','automation-save','automation-cancel','automation-history','automation-claim','automation-report','automation-reconcile','hibernate-state','hibernate-set','hibernate-report','receiver-boot','restart-hold','receiver-ready','restart-hold-state','restart-hold-cancel'])
 const writes=new Set(['send','live','seen','push-status'])
 const origins=new Set(['http://127.0.0.1:3877'])
 export function createRealtimeServer({authorize,dispatch,paired,currentOwner,loadRain,saveRain,hibernateMode,hibernateStatus,allowedOrigins=origins,now=Date.now,httpHandler}){
