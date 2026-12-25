@@ -7,6 +7,7 @@ import {piConversationTurn,disposePiSession} from './pi-conversation-turn.mjs'
 import {openDurablePilot,durableUsage} from './pi-durable-pilot.mjs'
 import {createLocalPiRuntime,isLocalPiProfile,isMacPiProfile,validPiProvider} from './pi-local-provider.mjs'
 import {stationLocalStream} from '../control/station-local-stream.mjs'
+import {publicPiActivity,observePublicPiRuntime} from './pi-public-activity.mjs'
 import {runPiMaintenance} from './pi-automation.mjs'
 import {safePiFailure,classifyPiFailure} from '../control/chat-diagnostics.mjs'
 import {recordPiUsage} from '../control/settings-health.mjs'
@@ -86,12 +87,21 @@ export function piAgentChat({db,identity,send,readImages,activity,work,leaseLoca
  const getNative=db.prepare('SELECT box,updated FROM pi_sessions WHERE device=? AND conversation=?')
  const lastTranscriptFailure=db.prepare("SELECT max(f.at) AS at FROM pi_turn_failures f JOIN pi_turns t ON t.device=f.device AND t.request=f.request WHERE t.device=? AND t.conversation=? AND f.stage IN ('save-transcript','start-turn','resume-turn')")
  const putNative=db.prepare('INSERT OR REPLACE INTO pi_sessions VALUES(?,?,?,?)')
- const active=new Map(),sessions=new Map()
+ const active=new Map(),sessions=new Map();let publicActivity;try{publicActivity=publicPiActivity({db,clock})}catch{}
  let runtimePromise,catalogCache=new Map(),catalogPending=new Map(),stopped=false
  const current=()=>{const value=identity();if(stopped||!value?.device||!value?.keys)throw Error('No active pairing.');return value}
  const valid=owner=>!stopped&&identity()?.device===owner.device&&identity()?.keys===owner.keys
  const ensure=owner=>{if(!valid(owner))throw Error('Pairing changed.')}
  const lockFor=(owner,id)=>owner.device+'/'+id
+ function beginPublic(operation,p,owner,job){
+   if(p.runtime!=='durable')return;
+   try{operation.publicActivity=publicActivity?.begin(owner,p.id,()=>valid(owner));}catch{}
+   const stream=stationLocalStream({modelId:p.model,...(p.model==='glimmer'?{}:{path:null}),onPublicEvent:event=>operation.publicActivity?.append(event)});
+   if(stream.begin({...job,model:p.model}))operation.station=stream;
+ }
+ function observed(runtime,p,operation){return observePublicPiRuntime(runtime,p,operation.station?event=>operation.station.observe(event):undefined)}
+ async function endPublic(operation,state){try{await operation.station?.end(state)}finally{await operation.publicActivity?.finish(state)}}
+ async function readPublic(agentKey,query,device){const owner=current();if(device!==owner.device||typeof agentKey!=='string'||!agentKey.startsWith('pi/'))throw Error('Invalid paired profile');const p=await readProfile(owner,agentKey.slice(3));if(!publicActivity||!p||p.runtime!=='durable')throw Error('No public activity stream');return publicActivity.read(owner,p.id,query,()=>valid(owner))}
  async function runtime(){
    if(!runtimePromise)runtimePromise=Promise.resolve().then(loadRuntime).catch(error=>{runtimePromise=null;throw error})
    return runtimePromise
@@ -122,7 +132,7 @@ export function piAgentChat({db,identity,send,readImages,activity,work,leaseLoca
    for(const p of await loadProfiles()){
      const running=active.get(lockFor(owner,p.id)),busy=!!running; const stopToken=running?.automation?running.runId:running?.job?.id
      items.push({key:'pi/'+p.id,name:p.name,role:isMacPiProfile(p)?'Local worker':isLocalPiProfile(p)?'Local lead':'Worker',host:isMacPiProfile(p)?'Macbroke':'PC',provider:p.provider,model:p.model,
-       ...(isLocalPiProfile(p)?{localModel:true,monikers:isMacPiProfile(p)?['Neutrino-2','Neutrino']:['Glimmer','Muse Glimmer']}:{}),color:isLocalPiProfile(p)?'#52c8a8':'#92c9f4',acceptsImage:p.inputs?.includes('image')===true,detail:isMacPiProfile(p)?'Neutrino-2':isLocalPiProfile(p)?'Muse Glimmer 1.5 30B':p.model,thinking:p.thinking||'off',status:busy?'Working':'Ready',busy,...(busy&&!running.controller.signal.aborted&&uuid(stopToken)?{stopToken}:{})})
+       ...(isLocalPiProfile(p)?{localModel:true,monikers:isMacPiProfile(p)?['Neutrino-2','Neutrino']:['Glimmer','Muse Glimmer']}:{}),color:isLocalPiProfile(p)?'#52c8a8':'#92c9f4',acceptsImage:p.inputs?.includes('image')===true,detail:isMacPiProfile(p)?'Neutrino-2':isLocalPiProfile(p)?'Muse Glimmer 1.5 30B':p.model,thinking:p.thinking||'off',status:busy?'Working':'Ready',busy,...(publicActivity&&p.runtime==='durable'?{publicActivity:true}:{}),...(busy&&!running.controller.signal.aborted&&uuid(stopToken)?{stopToken}:{})})
    }
    ensure(owner);return items
  }
@@ -317,11 +327,11 @@ export function piAgentChat({db,identity,send,readImages,activity,work,leaseLoca
          stage='provider-availability';
          if(typeof leaseLocalPiModel!=='function')throw Error('Local Pi engine unavailable.');
          operation.localLease=await leaseLocalPiModel({model:p.model,signal:controller.signal,progress:text=>{if(text&&valid(owner))void progress(owner,p,job.phone.message,text).catch(()=>{})}});
-         if(p.model==='glimmer'){operation.station=stationLocalStream();operation.station.begin({...job,model:p.model});}
-         operation.localRuntime=await loadLocalRuntime(operation.localLease,event=>operation.station?.observe(event));
+         operation.localRuntime=await loadLocalRuntime(operation.localLease);
        }
        const [restored,loaded]=await Promise.all([operation.session||native&&after===null?[]:legacyHistory(owner,conversation,after??0),local?operation.localRuntime:runtime()])
-       const rt=loaded.runtime||loaded,pi=loaded.pi
+       beginPublic(operation,p,owner,job);
+       const rt=observed(loaded.runtime||loaded,p,operation),pi=loaded.pi
        stage='provider-availability'
        if(!local)await available(owner,p.provider)
        ensure(owner)
@@ -376,6 +386,7 @@ export function piAgentChat({db,identity,send,readImages,activity,work,leaseLoca
        const completed=latest.status==='answered'&&typeof latest.answer==='string'
        const answer=completed?latest.answer:result.answer||(latest.stage==='Work in progress'?latest.phone?.ack?.body:undefined)
        if(typeof answer!=='string'||!answer.trim())throw Error('The Pi turn ended without text or a recorded Chat reply.')
+       operation.station?.final(answer);
        const entry=await owner.keys.seal({kind:'piTurn',body:'API conversation',prompt:delivery.query,answer,usage:result.usage})
        putTurn.run('done',JSON.stringify(entry),owner.device,delivery.id)
        stage='save-transcript'
@@ -423,7 +434,7 @@ export function piAgentChat({db,identity,send,readImages,activity,work,leaseLoca
          }
        }
      }finally{
-       try{await operation.localRuntime?.runtime?.dispose?.();await operation.station?.end(operation.completed?'completed':controller.signal.aborted?'cancelled':'failed')}catch{}finally{operation.localLease?.close()}
+       try{await operation.localRuntime?.runtime?.dispose?.()}catch{}try{await endPublic(operation,operation.completed?'completed':controller.signal.aborted?'cancelled':'failed')}catch{}finally{operation.localLease?.close()}
        active.delete(lock)
        if(valid(owner))await progress(owner,p,operation.jobs.at(-1).job.phone.message,'',operation.stopping?'withdrawn':'idle').catch(()=>{})
      }
@@ -451,14 +462,14 @@ export function piAgentChat({db,identity,send,readImages,activity,work,leaseLoca
        if(!currentRun())throw Error('Automation inactive.');
        if(run.busy_policy==='queue'&&Date.now()-run.due>=run.queue_expiry_ms)throw Error('Automation expired.');
        onStart(p);started=true;releaseReady();
-       if(p.model==='glimmer'){operation.station=stationLocalStream();operation.station.begin({type:'pi-automation',model:p.model,automation:{id:run.id,agent:run.agent,owner:owner.device}});}
+       beginPublic(operation,p,owner,{type:'pi-automation',model:p.model,automation:{id:run.id,agent:run.agent,owner:owner.device}});
        const observe=event=>operation.station?.observe(event);
-       operation.localRuntime=await loadLocalRuntime(operation.localLease,observe);
-       const runtime=operation.localRuntime.runtime||operation.localRuntime,pi=operation.localRuntime.pi;
+       operation.localRuntime=await loadLocalRuntime(operation.localLease);
+       const runtime=observed(operation.localRuntime.runtime||operation.localRuntime,p,operation),pi=operation.localRuntime.pi;
        const result=await runPiMaintenance({profile:p,owner,db,runtime,pi,run,instruction,active:currentRun,signal:controller.signal,observe});
-       completed=true;onEnd('completed',result.answer);
+       operation.station?.final(result.answer);completed=true;onEnd('completed',result.answer);
      }catch(error){if(!started)rejectReady(error);else onEnd(controller.signal.aborted?'needs_input':'failed');}
-     finally{try{await operation.localRuntime?.runtime?.dispose?.();await operation.station?.end(completed?'completed':'failed')}catch{}finally{operation.localLease?.close();active.delete(lock)}}
+     finally{try{await operation.localRuntime?.runtime?.dispose?.()}catch{}try{await endPublic(operation,completed?'completed':controller.signal.aborted?'cancelled':'failed')}catch{}finally{operation.localLease?.close();active.delete(lock)}}
    })();
    await ready;return {accepted:true};
  }
@@ -525,5 +536,5 @@ export function piAgentChat({db,identity,send,readImages,activity,work,leaseLoca
    return {state:turn?.state||'unknown',...(failure?{failure:safePiFailure(failure.stage,failure.status,failure.at,failure)}:{})}
  }
  function automationActive(runId,profileId,ownerId){try{const owner=current(),o=active.get(lockFor(owner,profileId));return owner.device===ownerId&&o?.automation===true&&o.runId===runId&&!o.controller.signal.aborted}catch{return false}}
- return {rows,profile,run,dispatch,recover,stop,diagnostic,stopNamed,startAutomation,automationActive}
+ return {rows,profile,run,dispatch,recover,stop,diagnostic,stopNamed,startAutomation,automationActive,readPublic}
 }

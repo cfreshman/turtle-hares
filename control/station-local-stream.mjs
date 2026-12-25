@@ -4,19 +4,19 @@ import {fileURLToPath} from 'node:url';
 const location=fileURLToPath(new URL('../work/glimmer-station-events.json',import.meta.url));
 const phase=new Set(['Starting','Reading prompt.','Thinking.','Writing.','Reading tool output.','Finished','Failed','Paused','Cancelled','Waiting for GPU','Needs input','Ready for Codex to review']);
 const toolName=/^[a-z][a-z0-9_]{0,63}$/;
-const secret=/(?:\b(?:sk-(?:proj-)?[A-Za-z0-9_-]{8,}|gh[pousr]_[A-Za-z0-9_]{8,}|github_pat_[A-Za-z0-9_]{8,}|AKIA[A-Z0-9]{12,})\b|\b(?:bearer|password|api[_ -]?key|secret|token)\s*[:=]\s*\S+|-----BEGIN [^-]+PRIVATE KEY-----[\s\S]*?-----END [^-]+PRIVATE KEY-----)/gi;
+const secret=/(?:\b(?:sk-(?:proj-)?[A-Za-z0-9_-]{8,}|gh[pousr]_[A-Za-z0-9_]{8,}|github_pat_[A-Za-z0-9_]{8,}|AKIA[A-Z0-9]{12,})\b|\bBearer\s+\S+|\b(?:bearer|password|authorization|api[_ -]?key|secret|token)\s*[:=]\s*\S+|-----BEGIN [^-]+PRIVATE KEY-----[\s\S]*?-----END [^-]+PRIVATE KEY-----)/gi;
 const clean=s=>s.replace(secret,'[redacted]').replace(/[\x00-\x08\x0b-\x1f\x7f]/g,'');
-export function stationLocalStream({path=location,modelId='glimmer',clock=Date.now}={}){
- let events=[],run=null,serial=0,pending=Promise.resolve(),timer,dirty=false,tail='',hidden=false,markup='',lastStage='';
+export function stationLocalStream({path=location,modelId='glimmer',clock=Date.now,onPublicEvent}={}){
+ let events=[],run=null,serial=0,pending=Promise.resolve(),timer,dirty=false,tail='',hidden=false,markup='',lastStage='',privateKey=false;
  function save(){
    clearTimeout(timer);timer=null;if(!dirty)return pending;dirty=false;
    const snapshot=JSON.stringify({modelId,run,events})+'\n';
    pending=pending.then(async()=>{const tmp=path+'.'+randomUUID()+'.tmp';try{await writeFile(tmp,snapshot,{flag:'wx',mode:0o600});await rename(tmp,path)}finally{await unlink(tmp).catch(()=>{})}}).catch(()=>{});
    return pending;
  }
- function mark(){dirty=true;if(!timer){timer=setTimeout(save,180);timer.unref?.()}}
+ function mark(){if(!path)return;dirty=true;if(!timer){timer=setTimeout(save,180);timer.unref?.()}}
  function emit(kind,text){
-   if(!text)return;const prior=events.at(-1);
+   if(!text)return;try{onPublicEvent?.({kind,text,at:clock()})}catch{};const prior=events.at(-1);
    if(kind==='output'&&prior?.kind===kind&&prior.text.length<240){const count=240-prior.text.length;prior.text+=text.slice(0,count);prior.at=clock();text=text.slice(count)}
    while(text){const slice=text.slice(0,240);events.push({id:String(++serial),at:clock(),kind,text:slice});text=text.slice(240)}
    events=events.slice(-40);mark();
@@ -39,14 +39,28 @@ export function stationLocalStream({path=location,modelId='glimmer',clock=Date.n
      else if(!hidden)plain+=tag;
    }
    tail+=plain;
+   // Never commit a partial PEM secret: the public stream is incremental and
+   // the delimiters can cross token boundaries. Retain only the closing-tail
+   // candidate while inside a key, never the body.
+   while(true){
+     if(privateKey){const stop=/-----END [A-Z ]*PRIVATE KEY-----/i.exec(tail);if(!stop){tail=ending?'':tail.slice(-80);return}tail=tail.slice(stop.index+stop[0].length);privateKey=false;}
+     const start=/-----BEGIN [A-Z ]*PRIVATE KEY-----/i.exec(tail);if(!start)break;
+     const before=tail.slice(0,start.index),after=tail.slice(start.index+start[0].length),stop=/-----END [A-Z ]*PRIVATE KEY-----/i.exec(after);
+     if(stop){tail=before+'[redacted]'+after.slice(stop.index+stop[0].length);continue}
+     if(before)emit('output',clean(before));emit('output','[redacted]');privateKey=true;tail=after.slice(-80);return;
+   }
    const match=tail.match(/\s+\S*$/);
    const cut=ending?tail.length:match?match.index+match[0].length-(match[0].match(/\S*$/)?.[0].length||0):0;
-   if(cut){emit('output',clean(tail.slice(0,cut)));tail=tail.slice(cut)}
+   // Keep a credential label and its unfinished value together across deltas.
+   let safeCut=cut;const pending=tail.match(/(?:\b(?:bearer|password|api[_ -]?key|secret|token)\s*(?:[:=]\s*|\s+)\S*)$/i);
+   if(!ending&&pending)safeCut=Math.min(safeCut,pending.index);
+   const marker=tail.match(/-{2,5}(?:B(?:E(?:G(?:I(?:N(?: [A-Z ]*)?)?)?)?)?)?$/i);if(!ending&&marker)safeCut=Math.min(safeCut,marker.index);
+   if(safeCut){emit('output',clean(tail.slice(0,safeCut)));tail=tail.slice(safeCut)}
    if(tail.length>2048)tail='[long token omitted]';
  }
  function status(text){if(text!==lastStage){lastStage=text;emit('status',text)}}
  return {
-  begin(job){if(job.model!==modelId||!(job.type==='local'||job.type==='controller'&&job.desktop?.worker?.kind==='pi'&&job.desktop.worker.model===modelId||job.type==='pi-automation'&&typeof job.automation?.id==='string'&&typeof job.automation?.owner==='string'&&job.automation?.agent?.startsWith('pi/')))return false;run=randomUUID();events=[];tail='';hidden=false;markup='';lastStage='';status('Starting');return true},
+  begin(job){if(job.model!==modelId||!(job.type==='local'||job.type==='controller'&&job.desktop?.worker?.kind==='pi'&&job.desktop.worker.model===modelId||job.type==='pi-automation'&&typeof job.automation?.id==='string'&&typeof job.automation?.owner==='string'&&job.automation?.agent?.startsWith('pi/')))return false;run=randomUUID();events=[];tail='';hidden=false;markup='';lastStage='';privateKey=false;status('Starting');return true},
   observe(event){if(!run)return;
    if(typeof event.text==='string')publicText(event.text);
    if(phase.has(event.stage))status(event.stage);
@@ -58,6 +72,7 @@ export function stationLocalStream({path=location,modelId='glimmer',clock=Date.n
      else if(typeof tool.ok==='boolean')emit('tool',tool.name+(tool.ok?' · complete':' · failed'));
    }
   },
+  final(text){if(!run||typeof text!=='string'||!text.trim())return;publicText('',true);if(!events.some(x=>x.kind==='output'))publicText(text,true);},
   end(state){if(!run)return;publicText('',true);status(({completed:'Finished',failed:'Failed',paused:'Paused',cancelled:'Cancelled',queued:'Waiting for GPU',needs_input:'Needs input',awaiting_review:'Ready for Codex to review'})[state]||'Finished');run=null;return save()},
   flush:save,
  };

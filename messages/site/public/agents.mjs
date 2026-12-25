@@ -31,11 +31,53 @@ export function agentSections(members){
 }
 export const toolLabel=row=>row.key.startsWith('image/')?'Local image generation':
  row.key.startsWith('speech/')?'Local text-to-speech':null
+// The paired PC sends only sanitized public events, never model reasoning,
+// tool arguments or private results. Pages are replay-safe and append by sequence.
+export function publicActivityInspector({keys,api,panel}){
+ let view=null,timer,pending;const kinds=new Set(['output','status','tool']);
+ const stop=()=>{clearTimeout(timer);clearTimeout(pending?.timer);pending=null;view=null};
+ const visible=v=>view===v&&panel.open&&!document.hidden&&v.section.isConnected&&!v.section.hidden&&!!keys();
+ const later=(v,ms=1000)=>{clearTimeout(timer);if(visible(v))timer=setTimeout(()=>void request(v),ms)};
+ async function request(v,previous=false){
+  if(!visible(v)||pending)return;const owner=keys();let id;
+  try{const box=await owner.seal({kind:'agentPublicRequest',body:'Agent public activity',agentKey:v.key,run:v.run||undefined,after:v.after,previous,latest:v.followLatest});
+   if(!visible(v)||owner!==keys())return;id=box.id;const expiry=setTimeout(()=>{if(pending?.id===id){pending=null;if(visible(v)){v.status.textContent='Waiting for PC…';later(v,1000)}}},6000);pending={id,owner,v,timer:expiry};
+   await api('live',{...box,mediaLane:true},AbortSignal.timeout(7000));
+  }catch{if(pending?.id===id){clearTimeout(pending.timer);pending=null}if(visible(v)){v.status.textContent='Connection unavailable';later(v,1500)}}
+ }
+ function create(row){
+  stop();const button=el('button','agentPublicBrain icon'),section=el('section','agentPublicSection'),head=el('div','agentPublicHeader'),title=el('b','','Public activity'),status=el('small','agentPublicStatus','Connecting…'),controls=el('div','agentPublicControls'),previous=el('button','','Previous run'),latest=el('button','','Latest'),log=el('div','agentPublicLog');
+  button.type='button';button.setAttribute('aria-label','View '+row.name+' public activity');button.title='Public activity';button.setAttribute('aria-expanded','false');button.innerHTML='<svg aria-hidden="true"><use href="/icons.svg#brain"/></svg>';
+  section.hidden=true;log.setAttribute('role','log');log.setAttribute('aria-label','Public run activity');log.tabIndex=0;status.setAttribute('role','status');previous.type=latest.type='button';previous.disabled=true;latest.disabled=true;controls.append(previous,latest);head.append(title,controls);section.append(head,status,log);
+  const v={key:row.key,section,button,status,log,previous,latest,run:null,after:0,followLatest:true,lastKind:'',lastNode:null};view=v;
+  function reset(){v.after=0;v.lastKind='';v.lastNode=null;log.replaceChildren();status.textContent='Loading public activity…';previous.disabled=true}
+  button.onclick=()=>{section.hidden=!section.hidden;button.setAttribute('aria-expanded',String(!section.hidden));button.classList.toggle('selected',!section.hidden);if(!section.hidden){v.followLatest=true;v.run=null;reset();void request(v)}else{clearTimeout(timer);clearTimeout(pending?.timer);pending=null}};
+  previous.onclick=()=>{if(!v.run||pending)return;v.followLatest=false;reset();latest.disabled=false;void request(v,true)};
+  latest.onclick=()=>{if(pending)return;v.followLatest=true;v.run=null;reset();latest.disabled=true;void request(v)};
+  return {button,section};
+ }
+ function receive(entry,packet){
+  const p=pending,v=view;if(!p||!v||p.v!==v||p.owner!==keys()||packet?.from!=='pc'||entry.reply!==p.id||entry.agentKey!==v.key)return;clearTimeout(p.timer);pending=null;if(!visible(v))return;
+  const run=entry.run;if(!run){v.status.textContent='No recorded public activity yet.';v.previous.disabled=true;later(v);return}
+  if(typeof run.run!=='string'||!Number.isSafeInteger(run.started)||!Array.isArray(entry.events)||!Number.isSafeInteger(entry.next))return later(v);
+  if(v.run!==run.run){v.run=run.run;v.after=0;v.log.replaceChildren();v.lastKind='';v.lastNode=null}
+  const stick=v.log.scrollHeight-v.log.scrollTop-v.log.clientHeight<36;
+  for(const event of entry.events){if(!Number.isSafeInteger(event.seq)||event.seq<=v.after||!kinds.has(event.kind)||typeof event.text!=='string')continue;if(event.seq!==v.after+1){v.status.textContent='Refreshing missing events…';later(v,0);return}
+   if(event.kind==='output'&&v.lastKind==='output'&&v.lastNode)v.lastNode.append(document.createTextNode(event.text));else{const node=el('div','agentPublicEvent '+event.kind,event.text);v.log.append(node);v.lastNode=node}v.lastKind=event.kind;v.after=event.seq;
+  }
+  if(stick)v.log.scrollTop=v.log.scrollHeight;
+  const stateNames={running:'Live',completed:'Finished',failed:'Failed',cancelled:'Canceled',interrupted:'Interrupted'};const state=stateNames[run.state]||'Recent run';v.status.textContent=state+' · '+new Date(run.started).toLocaleString([],{month:'short',day:'numeric',hour:'numeric',minute:'2-digit'});
+  v.previous.disabled=!entry.previous;v.latest.disabled=v.followLatest;if(entry.more)later(v,0);else if(v.followLatest||run.state==='running')later(v);
+ }
+ return {create,receive,stop,resume(){if(view&&visible(view)&&!pending)void request(view)}};
+}
+
 export function agentsPanel({keys,api,send,openImage,openVoice,work=()=>[],tracks,trackSave,trackNotes,trackNote,trackLinks,openAgentBoard,openTrackLink,locate,requestTitle,rosterChanged=()=>{},canChooseVoice=()=>true,history=()=>[]}){
  const panel=$('agents'),list=$('agentList'),label=$('agentsTime')
  const stopStyle=el('style');stopStyle.textContent='#agents .agentStopLine{display:flex;align-items:center;gap:5px;padding-right:10px}#agents .agentStopLine>.agentEntry{flex:1;min-width:0;width:auto}#agents .agentStopLine+.agentEntry,#agents .agentEntry+.agentStopLine,#agents .agentStopLine+.agentStopLine{border-top:1px solid #e0e2e6}#agents .agentStopControl{display:flex;align-items:center;gap:6px}#agents .agentStopControl[hidden]{display:none!important}#agents .agentStopButton{font:inherit;border:1px solid currentColor;border-radius:5px;padding:7px 10px;min-height:36px;background:transparent;color:inherit}#agents .agentStopButton:disabled{opacity:.5}#agents .agentStopNotice{font-size:11px;max-width:100px}';panel.append(stopStyle)
  const drafts=new Map(),photos=new Map(),requests=new Set(),stopPending=new Map(),stopFeedback=new Map(),stopAccepted=new Map()
  const directTools=publicToolPanel({keys,api,history,list})
+ const publicActivity=publicActivityInspector({keys,api,panel})
  let members=[],at=0,receivedAt=0,rosterSeq=0,focus='',timer,expiry,last=0,fetching,faces=''
  const fresh=()=>receivedAt&&Date.now()-receivedAt<35000
  const findMember=(author,key)=>key?members.find(r=>r.key===key.replace(/^runtime\//,'mac/')):
@@ -44,7 +86,7 @@ export function agentsPanel({keys,api,send,openImage,openVoice,work=()=>[],track
  let pendingFocus=null
  function face(author,key,activity=false){
    const label=author.toLowerCase()
-   const candidates=activity&&!key?members.filter(row=>(row.name+' Â· '+row.host).toLowerCase()===label||row.name.toLowerCase()===label):[]
+   const candidates=activity&&!key?members.filter(row=>(row.name+' · '+row.host).toLowerCase()===label||row.name.toLowerCase()===label):[]
    const row=activity&&!key
      ? candidates.find(row=>row.key==='coordinator')||candidates.find(row=>row.host==='PC')||candidates[0]
      : findMember(author,key)
@@ -72,7 +114,7 @@ export function agentsPanel({keys,api,send,openImage,openVoice,work=()=>[],track
      if(targets.length){
        const label=el('label','voiceChoice','Model')
        picker.setAttribute('aria-label','Model on '+hero.host)
-       picker.add(new Option(hero.name+' Â· '+hero.host,''))
+       picker.add(new Option(hero.name+' · '+hero.host,''))
        for(const row of targets)picker.add(new Option(row.label||row.model,String(picker.length)))
        if(hero.localOnly)picker.remove(0)
        if(draft?.selected)picker.value=draft.selected
@@ -113,7 +155,7 @@ export function agentsPanel({keys,api,send,openImage,openVoice,work=()=>[],track
        await send(destination,text.value,voice.value)
        drafts.delete(token(hero))
        if(form.isConnected)panel.close()
-     }catch{error.textContent='Couldnâ€™t save your message. Try again.'}
+     }catch{error.textContent='Couldn’t save your message. Try again.'}
      finally{sending=false;text.readOnly=false;voice.disabled=false;update()}
    }
    form.append(submit,error);detail.append(form);update()
@@ -123,7 +165,7 @@ export function agentsPanel({keys,api,send,openImage,openVoice,work=()=>[],track
   function stopControl(row){
     const wrap=el('div','agentStopControl'),button=el('button','agentStopButton','Stop'),notice=el('small','agentStopNotice')
     button.type='button';button.setAttribute('aria-label','Stop '+row.name);notice.setAttribute('role','status');wrap.append(button,notice)
-    const update=()=>{const actual=members.find(r=>r.key===row.key),pending=stopPending.get(row.key);wrap.hidden=!stopAvailable(actual)&&!pending;button.disabled=!!pending||!stopAvailable(actual)||stopAccepted.get(row.key)===actual?.stopToken;button.textContent=pending?'Stoppingâ€¦':'Stop';notice.textContent=stopFeedback.get(row.key)||''}
+    const update=()=>{const actual=members.find(r=>r.key===row.key),pending=stopPending.get(row.key);wrap.hidden=!stopAvailable(actual)&&!pending;button.disabled=!!pending||!stopAvailable(actual)||stopAccepted.get(row.key)===actual?.stopToken;button.textContent=pending?'Stopping…':'Stop';notice.textContent=stopFeedback.get(row.key)||''}
     button.onclick=async()=>{const actual=members.find(r=>r.key===row.key),owner=keys();if(!owner||!stopAvailable(actual)||stopPending.has(row.key)||stopAccepted.get(row.key)===actual.stopToken)return;const pending={token:actual.stopToken,owner};stopFeedback.delete(row.key);stopPending.set(row.key,pending);update();
       const settle=(text)=>{if(stopPending.get(row.key)!==pending)return;clearTimeout(pending.timer);stopPending.delete(row.key);stopFeedback.set(row.key,text);update();draw();void refresh()}
       pending.settle=settle;pending.timer=setTimeout(()=>settle('Stop not confirmed.'),12000)
@@ -136,7 +178,7 @@ export function agentsPanel({keys,api,send,openImage,openVoice,work=()=>[],track
    for(const [heading,items] of groups){
      const current=items.filter(x=>!seen.has(x.id))
      if(!current.length)continue
-     if(heading!=='Open requests')nodes.push(el('h4','agentWorkTitle',heading+' Â· '+current.length))
+     if(heading!=='Open requests')nodes.push(el('h4','agentWorkTitle',heading+' · '+current.length))
      for(const item of current){
        seen.add(item.id)
        const entry=el('button','agentTask')
@@ -156,7 +198,7 @@ export function agentsPanel({keys,api,send,openImage,openVoice,work=()=>[],track
  // Tracks are durable user-maintained responsibilities. Runtime requests are
  // deliberately not rendered as tracks and these controls never send Chat.
  function trackSection(hero){
-   const section=el('section','agentTracks'),header=el('div','agentTracksHeader'),title=el('h4','','Tracks'),content=el('div','agentTrackRows'),status=el('p','agentTrackStatus','Loading tracksâ€¦')
+   const section=el('section','agentTracks'),header=el('div','agentTracksHeader'),title=el('h4','','Tracks'),content=el('div','agentTrackRows'),status=el('p','agentTrackStatus','Loading tracks…')
    let generation=0,items=[],links=[]
    const btn=(text,fn,cls='agentTrackRefresh')=>{const b=el('button',cls,text);b.type='button';b.onclick=fn;return b}
    const active=()=>section.isConnected&&focus===hero.key
@@ -165,20 +207,20 @@ export function agentsPanel({keys,api,send,openImage,openVoice,work=()=>[],track
    status.setAttribute('role','status');section.append(header,status,content)
    function clear(){status.textContent='';content.replaceChildren()}
    function list(){
-     if(!active())return;generation++;clear();title.textContent='Tracks'+(items.length?' Â· '+items.length:'')
+     if(!active())return;generation++;clear();title.textContent='Tracks'+(items.length?' · '+items.length:'')
      header.replaceChildren(title,btn('New track',()=>edit(null)),btn('Board',()=>openAgentBoard(hero,members)),btn('Refresh',()=>void load()))
      if(!items.length)status.textContent='No tracks yet. Create a responsibility to keep its history here.'
      for(const item of items){const entry=btn('',()=>void detail(item),'agentTrack'),label=el('span','agentTrackLabel')
-       label.append(el('small','agentTrackStamp',stateLabel[item.state]+' Â· '+stamp(item.updated)),el('b','',item.title),el('span','agentTrackObjective',item.objective))
-       entry.append(label);const chevron=el('span','agentTrackChevron','â€º');entry.append(chevron);content.append(entry)
+       label.append(el('small','agentTrackStamp',stateLabel[item.state]+' · '+stamp(item.updated)),el('b','',item.title),el('span','agentTrackObjective',item.objective))
+       entry.append(label);const chevron=el('span','agentTrackChevron','›');entry.append(chevron);content.append(entry)
      }
    }
-   async function load(){const n=++generation;clear();header.replaceChildren(title,btn('Board',()=>openAgentBoard(hero,members)));title.textContent='Tracks';status.textContent='Loading tracksâ€¦'
+   async function load(){const n=++generation;clear();header.replaceChildren(title,btn('Board',()=>openAgentBoard(hero,members)));title.textContent='Tracks';status.textContent='Loading tracks…'
      try{items=await tracks(hero);if(active()&&generation===n)list()}
      catch(e){if(active()&&generation===n){status.textContent=e.message||'Could not load tracks.';header.append(btn('Retry',()=>void load()))}}
    }
    async function detail(item){
-     const n=++generation;clear();title.textContent=item.title;header.replaceChildren(btn('â€¹ Tracks',list),btn('Edit',()=>edit(item)))
+     const n=++generation;clear();title.textContent=item.title;header.replaceChildren(btn('‹ Tracks',list),btn('Edit',()=>edit(item)))
      content.append(el('small','agentTrackStamp',stateLabel[item.state]),el('p','agentTrackFullObjective',item.objective))
      const linkList=el('div','agentTrackLinks');content.append(linkList)
      if(item.links.length){linkList.append(el('h4','','Linked work'));try{links=await trackLinks()}catch{}
@@ -200,7 +242,7 @@ export function agentsPanel({keys,api,send,openImage,openVoice,work=()=>[],track
      void fetchNotes()
    }
    async function edit(item){
-     const n=++generation,draftId=item?.id||crypto.randomUUID();clear();title.textContent=item?'Edit track':'New track';header.replaceChildren(btn('â€¹ Tracks',()=>item?void detail(item):list()))
+     const n=++generation,draftId=item?.id||crypto.randomUUID();clear();title.textContent=item?'Edit track':'New track';header.replaceChildren(btn('‹ Tracks',()=>item?void detail(item):list()))
      const form=el('form','agentTrackForm'),name=el('input'),objective=el('textarea'),state=el('select'),linked=el('div','agentTrackLinkPicker')
      name.maxLength=110;name.required=true;name.value=item?.title||'';objective.maxLength=600;objective.required=true;objective.rows=4;objective.value=item?.objective||''
      for(const [value,label] of Object.entries(stateLabel))state.add(new Option(label,value));state.value=item?.state||'active'
@@ -209,8 +251,8 @@ export function agentsPanel({keys,api,send,openImage,openVoice,work=()=>[],track
      form.append(field('Title',name),field('Objective',objective),field('Status',state),linked,save);content.append(form)
      const picker=el('select'),add=btn('Link work',()=>{const choice=links.find(x=>x.kind+'/'+x.id===picker.value);if(choice&&selected.size<32){selected.set(picker.value,{id:choice.id,kind:choice.kind});drawLinks()}})
      picker.setAttribute('aria-label','Choose task or plan to link');const selectedRows=el('div','agentTrackLinks')
-     function drawLinks(){selectedRows.replaceChildren();for(const [k,v] of selected){const found=links.find(x=>x.kind+'/'+x.id===k);selectedRows.append(btn((found?.title||'Unavailable '+v.kind)+' Ã—',()=>{selected.delete(k);drawLinks()},'agentTrackLink'))}
-       picker.replaceChildren(new Option('Choose task or plan',''));for(const x of links.filter(x=>!selected.has(x.kind+'/'+x.id)))picker.add(new Option((x.kind==='plan'?'Plan Â· ':'Task Â· ')+x.title,x.kind+'/'+x.id));add.disabled=selected.size>=32||picker.options.length<=1}
+     function drawLinks(){selectedRows.replaceChildren();for(const [k,v] of selected){const found=links.find(x=>x.kind+'/'+x.id===k);selectedRows.append(btn((found?.title||'Unavailable '+v.kind)+' ×',()=>{selected.delete(k);drawLinks()},'agentTrackLink'))}
+       picker.replaceChildren(new Option('Choose task or plan',''));for(const x of links.filter(x=>!selected.has(x.kind+'/'+x.id)))picker.add(new Option((x.kind==='plan'?'Plan · ':'Task · ')+x.title,x.kind+'/'+x.id));add.disabled=selected.size>=32||picker.options.length<=1}
      linked.append(el('h4','','Links'),selectedRows,picker,add);drawLinks()
      try{links=await trackLinks();if(active()&&generation===n)drawLinks()}catch(e){if(active()&&generation===n)status.textContent='Task list unavailable; existing links are preserved.'}
      form.onsubmit=async e=>{e.preventDefault();save.disabled=true;status.textContent='';try{const saved=await trackSave({id:draftId,revision:item?.revision||0,agent:hero.key,title:name.value,objective:objective.value,state:state.value,links:[...selected.values()]});if(active()&&generation===n){items=await tracks(hero);const latest=items.find(x=>x.id===saved.id);if(latest)void detail(latest);else list()}}catch(err){if(active())status.textContent=err.message||'Track not saved.'}finally{save.disabled=false}}
@@ -232,7 +274,7 @@ export function agentsPanel({keys,api,send,openImage,openVoice,work=()=>[],track
    }
    if(!panel.open)return
    const keep=list.scrollTop
-   label.textContent=at?(fresh()?'Updated ':'Last seen ')+time(at):'Checking the PCâ€¦'
+   label.textContent=at?(fresh()?'Updated ':'Last seen ')+time(at):'Checking the PC…'
    if(directTools.focused()){back.hidden=false;directTools.show();return}
    if(!members.length)return
    if(pendingFocus){
@@ -255,24 +297,25 @@ export function agentsPanel({keys,api,send,openImage,openVoice,work=()=>[],track
      focused.stop?.update()
      return
    }
-   focused=null;list.replaceChildren()
+   publicActivity.stop();focused=null;list.replaceChildren()
    back.hidden=!hero
    if(hero){
      const detail=el('section','agentFocus')
      const header=el('div','agentIdentity'),bio=el('div','agentBio')
-     bio.append(el('h3','',hero.name),el('p','',hero.role+' Â· '+hero.host),
+     bio.append(el('h3','',hero.name),el('p','',hero.role+' · '+hero.host),
        el('strong','',fresh()?hero.status:'Status unavailable'))
      if(hero.detail)bio.append(el('small','',hero.detail))
      if(hero.monikers?.length)bio.append(el('small','','Also answers to '+hero.monikers.join(' or ')))
      header.append(portrait(hero,photos.get(hero.key)),bio)
-     detail.append(header,trackSection(hero))
+     const stream=hero.publicActivity===true?publicActivity.create(hero):null;if(stream){header.classList.add('hasPublicActivity');header.append(stream.button)}
+     detail.append(header);if(stream)detail.append(stream.section);detail.append(trackSection(hero))
      // Runtime request list is replaced by the persistent Tracks view.
      focused=hero.readOnly?{key:hero.key,token:token(hero),update:()=>{}}:compose(detail,hero)
      focused.stop=stopControl(hero);detail.append(focused.stop.wrap)
      // Claimed tasks and plans are available through the separate Board button.
      const paint=el('div','agentPaint')
      const color=el('span');color.style.backgroundColor=hero.color
-     paint.append(color,el('span','',hero.color.toUpperCase()+(hero.chosen?' Â· Chosen by '+hero.name:'')))
+     paint.append(color,el('span','',hero.color.toUpperCase()+(hero.chosen?' · Chosen by '+hero.name:'')))
      if(hero.chosen)detail.append(paint)
      if(hero.phase)detail.append(el('small','',hero.phase))
      if(hero.hash)detail.append(el('small','','Portrait by Ming on macbroke'))
@@ -344,7 +387,7 @@ export function agentsPanel({keys,api,send,openImage,openVoice,work=()=>[],track
      if(key!==keys()||document.hidden)return
      requests.add(request.id)
      if(requests.size>4)requests.delete(requests.values().next().value)
-     expiry=setTimeout(()=>{if(panel.open&&!fresh()){draw();if(!at)label.textContent='PC hasnâ€™t responded'}},10500)
+     expiry=setTimeout(()=>{if(panel.open&&!fresh()){draw();if(!at)label.textContent='PC hasn’t responded'}},10500)
      await api('live',{...request,mediaLane:true},AbortSignal.timeout(7000))
    }catch{if(panel.open&&key===keys())label.textContent='Connection unavailable'}
    finally{
@@ -354,6 +397,7 @@ export function agentsPanel({keys,api,send,openImage,openVoice,work=()=>[],track
  }
  async function receive(entry,packet,cached=false){
    if(entry.kind==='publicToolResult'){directTools.receive(entry,packet);return}
+   if(entry.kind==='agentPublicActivity'){publicActivity.receive(entry,packet);return}
    if(entry.kind==='agentStopResult'&&packet?.from==='pc'&&keys()){const pending=stopPending.get(entry.agentKey);if(pending?.owner===keys()&&pending.id===entry.reply&&pending.token===entry.stopToken){if(entry.accepted===true)stopAccepted.set(entry.agentKey,entry.stopToken);pending.settle(entry.accepted===true?'Stop requested.':'No matching active run.')}return}
    if(packet?.from!=='pc'||!keys())return
    if(!cached&&!requests.has(entry.reply))return
@@ -409,17 +453,17 @@ export function agentsPanel({keys,api,send,openImage,openVoice,work=()=>[],track
    }
    return b
  }
- panel.addEventListener('close',()=>{pendingFocus=null})
+ panel.addEventListener('close',()=>{pendingFocus=null;publicActivity.stop()})
  $('openAgents').onclick=()=>{
    if(!keys())return
    directTools.reset();pendingFocus=null;focus='';back.hidden=true;panel.showModal();draw();list.scrollTop=0
    if(Date.now()-last>1300)void refresh()
  }
- $('refreshAgents').onclick=()=>{if(Date.now()-last>1300){label.textContent='Refreshingâ€¦';void refresh()}}
+ $('refreshAgents').onclick=()=>{if(Date.now()-last>1300){label.textContent='Refreshing…';void refresh()}}
  const resume=()=>{if(!document.hidden&&keys()){if(Date.now()-last>1000)void refresh();else if(!fetching){clearTimeout(timer);timer=setTimeout(refresh,1100)}}}
- document.addEventListener('visibilitychange',()=>{if(document.hidden)halt();else resume()})
+ document.addEventListener('visibilitychange',()=>{if(document.hidden)halt();else{resume();publicActivity.resume()}})
  window.addEventListener('online',resume)
  window.addEventListener('pageshow',e=>{if(e.persisted)resume()})
- return {receive,preload,face,sender,members:()=>members,refresh,reset(){directTools.reset({cancel:true});for(const p of stopPending.values())clearTimeout(p.timer);stopPending.clear();stopFeedback.clear();stopAccepted.clear();halt();fetching=null;last=0;faces='';if(panel.open)panel.close();for(const p of photos.values())URL.revokeObjectURL(p.url);drafts.clear();focused=null;photos.clear();requests.clear();members=[];at=0;receivedAt=0;rosterSeq=0;focus='';list.replaceChildren();rosterChanged()}}
+ return {receive,preload,face,sender,members:()=>members,refresh,reset(){publicActivity.stop();directTools.reset({cancel:true});for(const p of stopPending.values())clearTimeout(p.timer);stopPending.clear();stopFeedback.clear();stopAccepted.clear();halt();fetching=null;last=0;faces='';if(panel.open)panel.close();for(const p of photos.values())URL.revokeObjectURL(p.url);drafts.clear();focused=null;photos.clear();requests.clear();members=[];at=0;receivedAt=0;rosterSeq=0;focus='';list.replaceChildren();rosterChanged()}}
 }
 

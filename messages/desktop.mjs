@@ -204,12 +204,22 @@ const api=(name,body={},signal)=>realtime.ready()&&realtime.supports(name)?
     const answer=await reader.seal({kind:'agentStopResult',body:'Agent stop',reply:msg.id,agentKey:msg.agentKey,stopToken:msg.stopToken,accepted})
     if(active())await api('live',{...answer,mediaLane:true},AbortSignal.timeout(7000))
   }
+  async function receivePublicActivity(packet,msg,reader){
+    const device=peer?.code,active=()=>registered&&!stopped&&!rotating&&reader===keys&&device===peer?.code;
+    if(!active()||packet?.from!=='phone'||packet.device!==device||msg.id!==packet.id||!Number.isSafeInteger(packet.at)||packet.at>Date.now()+5000||Date.now()-packet.at>30000)return;
+    if(typeof msg.agentKey!=='string'||!/^pi\/[a-f0-9-]{36}$/i.test(msg.agentKey))return;
+    try{const stream=await piAgents.readPublic(msg.agentKey,{run:msg.run,after:msg.after??0,previous:msg.previous===true,latest:msg.latest!==false},device);if(!active())return;
+      const answer=await reader.seal({body:'Agent public activity',kind:'agentPublicActivity',reply:msg.id,agentKey:msg.agentKey,...stream});
+      if(active())await api('live',{...answer,mediaLane:true},AbortSignal.timeout(7000));
+    }catch{}
+  }
   async function receiveDirectLive(packet){
     const reader=keys,device=peer?.code
     if(!reader||!registered||stopped||rotating||packet?.from!=='phone'||packet.device!==device||!Number.isSafeInteger(packet.seq)||!Number.isSafeInteger(packet.at))return
     const msg=await reader.open(packet)
     if(reader!==keys||!registered||rotating||stopped||peer?.code!==device||msg.id!==packet.id)return
     if(msg.kind==='agentRequest'){if(Date.now()-packet.at<=30000)await sendProfiles(msg,true);return}
+    if(msg.kind==='agentPublicRequest')return receivePublicActivity(packet,msg,reader)
     if(msg.kind==='agentStopRequest'&&typeof msg.stopToken==='string')return receiveAgentStop(packet,msg,reader)
     // Keep treatment and timing of existing media commands identical.
     if(['nowPlayingControl','nowPlayingStatusRequest'].includes(msg.kind))return receiveMediaPacket(packet,msg,reader,true)
@@ -892,6 +902,7 @@ const api=(name,body={},signal)=>realtime.ready()&&realtime.supports(name)?
               }}).catch(()=>{})
             }
             if(msg.kind==='agentRequest')void sendProfiles(msg).catch(()=>{})
+            if(msg.kind==='agentPublicRequest')void receivePublicActivity(packet,msg,packetReader).catch(()=>{})
             if(msg.kind==='agentStopRequest'&&typeof msg.stopToken==='string')void receiveAgentStop(packet,msg,packetReader).catch(()=>{})
             if(msg.kind==='rateReply'&&typeof msg.ref==='string'){
               const row=get("SELECT box FROM received WHERE id=? AND device=?",msg.ref,startDevice)

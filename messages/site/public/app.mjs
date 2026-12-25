@@ -1,18 +1,18 @@
-import {automationPanel} from './automations.mjs?v=2026.12.24.196'
+import {automationPanel} from './automations.mjs?v=2026.12.24.197'
 import {recallPanel} from './recall.mjs'
 import {installPanels,showPanel,closePanels} from './panels.mjs'
 import {referenceReader} from './reader101.mjs'
 import {gallery} from './outputs.mjs'
 import {readRecording} from './recording-data.mjs'
-import {recordings,capturePart,annotatePart,finalizeRecordingParts,uploadParts,parallelCapture} from './recordings.mjs?v=2026.12.24.196'
+import {recordings,capturePart,annotatePart,finalizeRecordingParts,uploadParts,parallelCapture} from './recordings.mjs?v=2026.12.24.197'
 import {usagePanel} from './usage.mjs'
 import {safetyCard,safetyOpen,safetyButtons,safetyDecisionPayload} from './ingress-safety.mjs'
 import {settingsHealthPanel} from './settings-health.mjs'
-import {createWorkspace} from './board.mjs?v=2026.12.24.196'
+import {createWorkspace} from './board.mjs?v=2026.12.24.197'
 import {tableRefList,tableRefLabel,tableRefBody,tableRefCaption,tableImageSource} from './table-refs.mjs'
 import {appPermissions} from './app-permissions.mjs'
 import {macPictures} from './pictures.mjs'
-import {agentsPanel,agentSubtitle} from './agents.mjs?v=2026.12.24.196'
+import {agentsPanel,agentSubtitle} from './agents.mjs?v=2026.12.24.197'
 import {meterView} from './readings.mjs'
 import {voiceNotes} from './audio-notes.mjs'
 import {documents,documentReader} from './documents.mjs'
@@ -20,10 +20,10 @@ import {geometry} from './bloom.mjs'
 import './markdown-it.min.js'
 import {ripple} from './ripple.mjs'
 import {packPhotos,unpackPhotos,maxPhotos,albumLimit,identity,channel,agreement,encode,decode,fingerprint,hash,pastChannels,companionOffer,importCompanion} from './keys.mjs'
-import {get,put,clear,queueRecording,commitSentRecording,prepareRecordingUpload,removeRecordingUpload} from './store.mjs?v=2026.12.24.196'
-import {fastFinal,finalizingBytes,waitVerifiedFinal,queueMicFrame,phoneMicStats} from './fast-final.mjs?v=2026.12.24.196'
-import {nowPlayingPanel} from './now-playing.mjs?v=2026.12.24.196'
-import {realtimeClient} from './socket-client.mjs?v=2026.12.24.196'
+import {get,put,clear,queueRecording,commitSentRecording,prepareRecordingUpload,removeRecordingUpload} from './store.mjs?v=2026.12.24.197'
+import {fastFinal,finalizingBytes,waitVerifiedFinal,queueMicFrame,phoneMicStats} from './fast-final.mjs?v=2026.12.24.197'
+import {nowPlayingPanel} from './now-playing.mjs?v=2026.12.24.197'
+import {realtimeClient} from './socket-client.mjs?v=2026.12.24.197'
 import {preparePhoto,upload,download} from './photo.mjs'
 import {browserSpeech,pcSpeech} from './speech.mjs'
 import {scanner} from './scanner.mjs'
@@ -31,7 +31,7 @@ const $=id=>document.getElementById(id)
 const el=(name,cls='',text='')=>{const node=document.createElement(name);node.className=cls;node.textContent=text;return node}
 const ios=/iPad|iPhone|iPod/.test(navigator.userAgent)||(navigator.platform==='MacIntel'&&navigator.maxTouchPoints>1)
 const installed=matchMedia('(display-mode: standalone)').matches||navigator.standalone===true
-const release='2026.12.24.196'
+const release='2026.12.24.197'
 const routeModes=['local','cloud','auto']
 const destination=to=>typeof to==='string'&&(routeModes.includes(to)||to==='coordinator'||/^(?:worker|local|mac|runtime|pi)\/.+/.test(to))?to:'auto'
 const playableVoice=note=>note?.engine==='THVN'||note?.engine==='Supertonic 3'&&/^(?:[MF][1-5]|layered)$/.test(note.voice)||
@@ -536,7 +536,7 @@ const realtime=realtimeClient({
    const item=await reader.open(packet)
    if(!linked||reader!==keys||self?.code!==device||item.id!==packet.id)return
    if(item.kind==='nowPlayingState')nowPlaying.receive(item,packet.seq)
-   else if(['agentList','agentPortrait','agentStopResult'].includes(item.kind))await agents.receive(item,packet)
+   else if(['agentList','agentPortrait','agentStopResult','agentPublicActivity'].includes(item.kind))await agents.receive(item,packet)
  },
  onMic:async packet=>{
    const reader=keys,device=self?.code
@@ -1838,7 +1838,7 @@ async function sync(){
       if(item.kind==='jarvisState'){if(packet.from==='pc')jarvisState(item);continue}
       if(item.kind==='voiceList'||item.kind==='voicePart'){recorded.receive(item);continue}
       if(item.kind==='ratingResult'){toast(item.body);continue}
-      if(['agentList','agentPortrait','agentStopResult','publicToolResult'].includes(item.kind)){await agents.receive(item,packet);continue}
+      if(['agentList','agentPortrait','agentStopResult','publicToolResult','agentPublicActivity'].includes(item.kind)){await agents.receive(item,packet);continue}
       if(item.kind==='meter'){await readings.apply(item);continue}
       if(item.kind==='recall'){recall.receive(item);continue}
       if(item.kind==='reader101'){await reference.receive(item,packet);continue}
