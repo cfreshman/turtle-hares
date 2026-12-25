@@ -36,6 +36,21 @@ if(eye&&map&&dashboard&&panel&&host){
   if(!pane)pane=createTablePane({host,readSnapshot,loadCamera:initialCamera,saveCamera:(_id,value)=>{camera=value}})
   void refresh()
  }
+ // Only completed taps on the desktop backdrop dismiss an open item.
+ // Capture the pointer's starting state so a tap that opens a map card cannot
+ // immediately dismiss it, and text selection/scrolling inside stays native.
+ let backdropTap=null
+ panel.addEventListener('pointerdown',event=>{
+  const detail=panel.querySelector('.tableDisplay:not([hidden])')
+  backdropTap=event.button===0&&detail&&!detail.contains(event.target)?{id:event.pointerId,x:event.clientX,y:event.clientY}:null
+ })
+ panel.addEventListener('pointercancel',()=>{backdropTap=null})
+ panel.addEventListener('pointerup',event=>{
+  const tap=backdropTap;backdropTap=null
+  const detail=panel.querySelector('.tableDisplay:not([hidden])')
+  if(tap?.id===event.pointerId&&Math.hypot(event.clientX-tap.x,event.clientY-tap.y)<=8&&detail&&!detail.contains(event.target))
+   detail.querySelector('[aria-label="Close item"]')?.click()
+ })
  eye.addEventListener('click',()=>switchView(false));map.addEventListener('click',()=>switchView(true))
  document.addEventListener('station-display-power',()=>{
   cancel()
