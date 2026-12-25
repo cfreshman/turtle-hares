@@ -7,6 +7,8 @@ const {McpServer}=use('@modelcontextprotocol/sdk/server/mcp.js');
 const {StdioServerTransport}=use('@modelcontextprotocol/sdk/server/stdio.js');
 const {z}=use('zod');
 const {pairedMcpScope}=require('./control/pi-mcp-scope.cjs');
+const {jobless}=require('./control/owner-cli.cjs');
+const ownerCli=process.env.TH_LOCAL_OWNER_CLI==='1';
 const address='http://127.0.0.1:3210/api/';
 const workerSession=process.env.CODEX_THREAD_ID||process.env.TURTLE_HARES_AGENT_ID||require('node:crypto').randomUUID();
 const automationRun=process.env.TURTLE_HARES_AUTOMATION_RUN_ID||undefined;
@@ -180,6 +182,9 @@ for(const [name,description,inputSchema,op,readOnly=false] of [...defs,...projec
   if(['phone_activity','phone_send','phone_send_image','phone_send_voice','phone_send_layered','controller_reply'].includes(op))inputSchema.model=z.enum(['luna','terra','sol','astra']).optional().describe('Name of the current Codex model without version. Defaults to the desktop Astra session.');
   if(['trial','submit','review','answer','controller_reply','resume'].includes(op))inputSchema.requestKey=projectTools.key.optional();
   if(op==='review')inputSchema.revision=z.number().int().min(0).optional().describe('Required for project decisions. Use the current revision reported by task_summary.');
+  if(ownerCli&&jobless.has(op)&&Object.hasOwn(inputSchema,'job'))inputSchema.job=inputSchema.job.optional().describe('Optional in local owner CLI mode; assigned agents must use their actual job.');
+  if(ownerCli&&op==='agent_aliases')inputSchema.id=inputSchema.id.optional();
+  if(ownerCli&&op==='agent_appearance')inputSchema.agent=z.string().min(1).describe('Exact existing agent roster/profile key whose appearance the owner is editing.');
   catalogDefinitions.push({name,description,inputSchema,readOnly})
   const pairedScope=pairedMcpScope(op,readOnly);
   mcp.registerTool(name,{description,inputSchema,annotations:{readOnlyHint:readOnly,destructiveHint:false,openWorldHint:op.startsWith('public_api_')},
@@ -188,7 +193,7 @@ for(const [name,description,inputSchema,op,readOnly=false] of [...defs,...projec
       try{
         const bridge=async(action,values={})=>{
           const key=await connect()
-          const r=await fetch(address+'bridge',{method:'POST',redirect:'error',headers:{'Content-Type':'application/json','X-Orbit-Key':key},body:JSON.stringify({...values,...automationScope,op:action}),signal:extra.signal})
+          const r=await fetch(address+'bridge',{method:'POST',redirect:'error',headers:{'Content-Type':'application/json','X-Orbit-Key':key},body:JSON.stringify({...values,...automationScope,...(ownerCli?{ownerCli:true}:{}),op:action}),signal:extra.signal})
           const payload=await r.json()
           if(!r.ok)throw Error(payload.error||'PC service unavailable.')
           return payload
@@ -334,7 +339,7 @@ for(const [name,description,inputSchema,op,readOnly=false] of [...defs,...projec
         }
         const key=await connect();
         const r=await fetch(address+'bridge',{method:'POST',redirect:'error',
-          headers:{'Content-Type':'application/json','X-Orbit-Key':key},body:JSON.stringify({...args,...automationScope,op}),signal:extra.signal});
+          headers:{'Content-Type':'application/json','X-Orbit-Key':key},body:JSON.stringify({...args,...automationScope,...(ownerCli?{ownerCli:true}:{}),op}),signal:extra.signal});
         const data=await r.json();
         if(!r.ok)throw Error(data.error||'Local bridge request failed.');
         if(op==='worker_chats'&&args.includeComputers){

@@ -5,19 +5,19 @@ const require=createRequire(import.meta.url)
 // Installed via package.json in production; existing dependency for local fixture.
 const {WebSocketServer}=require('ws')
 const maxPayload=45_000
-const routes=new Set(['send','live','messages','status','seen','push-status','automation-list','automation-save','automation-cancel','automation-history','automation-claim','automation-report','automation-reconcile'])
+const routes=new Set(['send','live','messages','status','seen','push-status','automation-list','automation-save','automation-cancel','automation-history','automation-claim','automation-report','automation-reconcile','hibernate-state','hibernate-set','hibernate-report','receiver-boot','restart-hold','receiver-ready'])
 const writes=new Set(['send','live','seen','push-status'])
 const origins=new Set(['http://127.0.0.1:3877'])
-export function createRealtimeServer({authorize,dispatch,paired,currentOwner,loadRain,saveRain,allowedOrigins=origins,now=Date.now,httpHandler}){
+export function createRealtimeServer({authorize,dispatch,paired,currentOwner,loadRain,saveRain,hibernateMode,hibernateStatus,allowedOrigins=origins,now=Date.now,httpHandler}){
  if(typeof authorize!=='function'||typeof dispatch!=='function')throw Error('Authentication and dispatch are required')
  const server=createServer(httpHandler||((req,res)=>{res.writeHead(req.url==='/healthz'?200:404,{'content-type':'text/plain','cache-control':'no-store'});res.end(req.url==='/healthz'?'ok':'Not found')}))
  const ws=new WebSocketServer({noServer:true,maxPayload,perMessageDeflate:false})
  const peers=new Map(),speechPeers=new Map(),sessions=new Set()
  const emit=(socket,msg)=>{if(socket.readyState===1&&socket.bufferedAmount<256_000)socket.send(JSON.stringify(msg))}
- const rainMedia=typeof currentOwner==="function"&&typeof loadRain==="function"&&typeof saveRain==="function"?createRainMediaLane({paired,currentOwner,load:loadRain,save:saveRain,emit,now}):null
+ const rainMedia=typeof currentOwner==="function"&&typeof loadRain==="function"&&typeof saveRain==="function"?createRainMediaLane({paired,currentOwner,load:loadRain,save:saveRain,emit,now,hibernateMode,hibernateStatus}):null
  const close=(s)=>{rainMedia?.close(s.socket);sessions.delete(s);if(speechPeers.get(s.device)===s)speechPeers.delete(s.device);const group=peers.get(s.device);group?.delete(s);if(group&&!group.size)peers.delete(s.device);clearTimeout(s.deadline)}
  const sendToPC=(device,message)=>{for(const s of peers.get(device)||[])if(s.auth?.role==="pc"&&s.auth.expires>now()&&s.socket.readyState===1&&s.socket.bufferedAmount<256000){emit(s.socket,message);return true}return false}
- const wake=(device,kind)=>{for(const s of peers.get(device)||[])emit(s.socket,{type:'wake',kind})}
+ const wake=(device,kind)=>{for(const s of peers.get(device)||[])emit(s.socket,{type:'wake',kind});if(kind==='hibernate')void rainMedia?.syncHibernate().catch(()=>{})}
  // Same existing pairing and opposite role only. A push is an optimization;
  // durable live pull still owns ordering/cursor/ack and recovers missed pushes.
  async function pushMedia(packet,type='media'){
@@ -96,7 +96,7 @@ export function createRealtimeServer({authorize,dispatch,paired,currentOwner,loa
      finally{s.inflight--}
    })
  })
- const heartbeat=setInterval(()=>{for(const s of sessions){if(!s.alive){s.socket.terminate();continue}s.alive=false;s.socket.ping()}},25_000)
+ const heartbeat=setInterval(()=>{void rainMedia?.syncHibernate().catch(()=>{});for(const s of sessions){if(!s.alive){s.socket.terminate();continue}s.alive=false;s.socket.ping()}},25_000)
  heartbeat.unref()
  ws.on('close',()=>clearInterval(heartbeat))
  server.on('close',()=>{for(const s of sessions)s.socket.terminate();ws.close()})

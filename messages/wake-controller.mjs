@@ -10,8 +10,8 @@ const script=fileURLToPath(new URL('./wake_word.py',import.meta.url))
 // Opt-in, bounded owner-companion lease. No MCP tool or arbitrary command path.
 // Only this explicitly installed, local microphone process may supply PCM.
 export function wakeController({capture=()=>spawn(python,['-B',script,'--enabled'],{stdio:['ignore','pipe','ignore'],windowsHide:true}),recognize,stream,indicator,ttl=35000}){
- let child=null,lease=null,session=null,parts=[],decoder=null,timer,busy=false,phase='off'
- let generation=0,active=()=>false,send=async()=>{}
+ let child=null,lease=null,session=null,parts=[],decoder=null,finishing=null,timer,busy=false,phase='off'
+ let generation=0,active=()=>false,send=async()=>{},parkExit=null
  const failure=reason=>{
    // Latest bounded reason only; never store an error string, transcript or PCM.
    if(process.env.LOCALAPPDATA)try{writeFileSync(join(process.env.LOCALAPPDATA,'OrbitLocal','jarvis-last-error.json'),JSON.stringify({reason,at:Date.now()}))}catch{}
@@ -19,7 +19,7 @@ export function wakeController({capture=()=>spawn(python,['-B',script,'--enabled
  const event=(kind,extra={})=>{if(active())void Promise.resolve(send({kind,lease,body:'Hey Jarvis',...extra})).catch(()=>{})}
  const clear=()=>{if(session)indicator?.end(session);if(decoder)void decoder.cancel().catch(()=>{});decoder=null;for(const p of parts)p.fill(0);parts=[];session=null}
  function stop(){
-   generation++;clearTimeout(timer);clear();busy=false;const prior=child;child=null;lease=null;phase='off'
+   generation++;clearTimeout(timer);clear();if(finishing)void finishing.cancel().catch(()=>{});finishing=null;busy=false;const prior=child;child=null;lease=null;phase='off'
    if(prior&&!prior.killed)prior.kill()
    indicator?.close()
    active=()=>false;send=async()=>{}
@@ -48,19 +48,24 @@ export function wakeController({capture=()=>spawn(python,['-B',script,'--enabled
    }
    if(msg.kind!=='end')return
    if(msg.part!==parts.length||msg.bytes!==parts.length*2560||msg.bytes<7680){clear();phase='ready';status();return}
-   const id=session,pcm=Buffer.concat(parts),epoch=generation,streamed=decoder
-   decoder=null;clear();busy=true;phase='transcribing';status()
+   const id=session,captured=parts,bytes=msg.bytes,epoch=generation,streamed=decoder
+   let pcm=null
+   parts=[];decoder=null;finishing=streamed;clear();busy=true;phase='transcribing';status()
    try{
      // Current PC transcription pipeline. A future streaming decoder can
      // replace this callback without modifying owner authorization/routing.
      const eligible=()=>epoch===generation&&active()
-     let output=streamed?await streamed.finish(pcm.length).catch(()=>null):null
-     if(!output&&eligible())output=await recognize(pcm,eligible,id)
+     let output=streamed?await streamed.finish(bytes).catch(()=>null):null
+     if(!output&&eligible()){
+       pcm=Buffer.concat(captured,bytes)
+       for(const p of captured)p.fill(0)
+       output=await recognize(pcm,eligible,id)
+     }
      let body=String(output||'').trim()
      body=body.replace(/^hey\s+jarvis[,.!\s]*/i,'').trim()
      if(epoch===generation&&active()&&body&&body.length<=8000)event('wakeTranscript',{request:id,body})
    }catch{if(epoch===generation&&active()){failure('decoder');phase='error';status()}}
-   finally{void streamed?.cancel().catch(()=>{});pcm.fill(0);if(epoch===generation){busy=false;phase='ready';status()}}
+   finally{if(finishing===streamed)finishing=null;void streamed?.cancel().catch(()=>{});for(const p of captured)p.fill(0);pcm?.fill(0);if(epoch===generation){busy=false;phase='ready';status()}}
  }
  function control(msg,context){
    if(!validId(msg.lease)||typeof msg.enabled!=='boolean'||!context.active())return
@@ -83,5 +88,16 @@ export function wakeController({capture=()=>spawn(python,['-B',script,'--enabled
    c.on('error',()=>{if(c===child){failure('capture_process');phase='error';status();stop()}})
    c.on('exit',()=>{if(c===child){failure('capture_exit');phase='error';status();stop()}})
  }
- return {control,stop,phase:()=>phase}
+ async function park(){
+   if(!['ready','off','error'].includes(phase)||busy||session)return {state:'busy'}
+   if(child&&!parkExit){
+     const c=child
+     const exited=new Promise(resolve=>{if(c.exitCode!=null)resolve();else c.once('exit',resolve)})
+     parkExit=exited.then(()=>{parkExit=null});stop()
+   }else stop()
+   if(!parkExit)return {state:'unloaded'}
+   const done=await Promise.race([parkExit.then(()=>true),new Promise(resolve=>{const t=setTimeout(()=>resolve(false),8000);t.unref?.()})])
+   return {state:done?'unloaded':'pending'}
+ }
+ return {control,stop,park,phase:()=>phase}
 }

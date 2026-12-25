@@ -1,18 +1,19 @@
-import {automationPanel} from './automations.mjs?v=2026.12.24.199'
+import {automationPanel} from './automations.mjs?v=2026.12.24.200'
 import {recallPanel} from './recall.mjs'
 import {installPanels,showPanel,closePanels} from './panels.mjs'
 import {referenceReader} from './reader101.mjs'
 import {gallery} from './outputs.mjs'
 import {readRecording} from './recording-data.mjs'
-import {recordings,capturePart,annotatePart,finalizeRecordingParts,uploadParts,parallelCapture} from './recordings.mjs?v=2026.12.24.199'
+import {recordings,capturePart,annotatePart,finalizeRecordingParts,uploadParts,parallelCapture} from './recordings.mjs?v=2026.12.24.200'
 import {usagePanel} from './usage.mjs'
 import {safetyCard,safetyOpen,safetyButtons,safetyDecisionPayload} from './ingress-safety.mjs'
 import {settingsHealthPanel} from './settings-health.mjs'
-import {createWorkspace} from './board.mjs?v=2026.12.24.199'
+import {hibernatePanel} from './hibernate.mjs?v=2026.12.24.200'
+import {createWorkspace} from './board.mjs?v=2026.12.24.200'
 import {tableRefList,tableRefLabel,tableRefBody,tableRefCaption,tableImageSource} from './table-refs.mjs'
 import {appPermissions} from './app-permissions.mjs'
 import {macPictures} from './pictures.mjs'
-import {agentsPanel,agentSubtitle} from './agents.mjs?v=2026.12.24.199'
+import {agentsPanel,agentSubtitle} from './agents.mjs?v=2026.12.24.200'
 import {meterView} from './readings.mjs'
 import {voiceNotes} from './audio-notes.mjs'
 import {documents,documentReader} from './documents.mjs'
@@ -20,10 +21,10 @@ import {geometry} from './bloom.mjs'
 import './markdown-it.min.js'
 import {ripple} from './ripple.mjs'
 import {packPhotos,unpackPhotos,maxPhotos,albumLimit,identity,channel,agreement,encode,decode,fingerprint,hash,pastChannels,companionOffer,importCompanion} from './keys.mjs'
-import {get,put,clear,queueRecording,commitSentRecording,prepareRecordingUpload,removeRecordingUpload} from './store.mjs?v=2026.12.24.199'
-import {fastFinal,finalizingBytes,waitVerifiedFinal,queueMicFrame,phoneMicStats} from './fast-final.mjs?v=2026.12.24.199'
-import {nowPlayingPanel} from './now-playing.mjs?v=2026.12.24.199'
-import {realtimeClient} from './socket-client.mjs?v=2026.12.24.199'
+import {get,put,clear,queueRecording,commitSentRecording,prepareRecordingUpload,removeRecordingUpload} from './store.mjs?v=2026.12.24.200'
+import {fastFinal,finalizingBytes,waitVerifiedFinal,queueMicFrame,phoneMicStats} from './fast-final.mjs?v=2026.12.24.200'
+import {nowPlayingPanel} from './now-playing.mjs?v=2026.12.24.200'
+import {realtimeClient} from './socket-client.mjs?v=2026.12.24.200'
 import {preparePhoto,upload,download} from './photo.mjs'
 import {browserSpeech,pcSpeech} from './speech.mjs'
 import {scanner} from './scanner.mjs'
@@ -31,7 +32,7 @@ const $=id=>document.getElementById(id)
 const el=(name,cls='',text='')=>{const node=document.createElement(name);node.className=cls;node.textContent=text;return node}
 const ios=/iPad|iPhone|iPod/.test(navigator.userAgent)||(navigator.platform==='MacIntel'&&navigator.maxTouchPoints>1)
 const installed=matchMedia('(display-mode: standalone)').matches||navigator.standalone===true
-const release='2026.12.24.199'
+const release='2026.12.24.200'
 const routeModes=['local','cloud','auto']
 const destination=to=>typeof to==='string'&&(routeModes.includes(to)||to==='coordinator'||/^(?:worker|local|mac|runtime|pi)\/.+/.test(to))?to:'auto'
 const playableVoice=note=>note?.engine==='THVN'||note?.engine==='Supertonic 3'&&/^(?:[MF][1-5]|layered)$/.test(note.voice)||
@@ -1929,9 +1930,10 @@ const usage=usagePanel({
  load:()=>get('pcUsage'),
  save:metrics=>put('pcUsage',metrics)
 })
+const hibernate=hibernatePanel({panel:$('preferences'),api})
 const settingsHealth=settingsHealthPanel({seal:()=>keys.seal({kind:'settingsHealthRequest',body:'Settings health'}),send:box=>api('live',box,AbortSignal.timeout(6500)),release})
 const automations=automationPanel({anchor:document.getElementById('mediaSourceSettings'),api,seal:payload=>keys.seal(payload),openEnvelope:packet=>keys.open(packet),agentRows:()=>agents.members()})
-$('settings').onclick=()=>{$('preferences').showModal();usage.open();settingsHealth.open();automations.open();nowPlaying.openSettings?.();notificationState();void askJarvis()}
+$('settings').onclick=()=>{$('preferences').showModal();usage.open();settingsHealth.open();hibernate.open();automations.open();nowPlaying.openSettings?.();notificationState();void askJarvis()}
 $('jarvisEnabled').onchange=()=>void askJarvis($('jarvisEnabled').checked)
 $('preferences').addEventListener('close',()=>{clearTimeout(jarvisRefresh);clearTimeout(jarvisTimer);jarvisRequest=null;jarvisKnown=false})
 $('hideEnable').onclick=()=>{put('dismissed',true);$('enableBar').hidden=true}

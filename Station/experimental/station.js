@@ -1,3 +1,61 @@
+// A local version signal reloads this page only, even while display rendering is suspended.
+let stationReloadGeneration=null;
+async function pollStationReload(){
+ try{
+  const r=await fetch('/api/reload-generation',{cache:'no-store',signal:AbortSignal.timeout(1500)});
+  if(!r.ok)return;
+  const {generation}=await r.json();
+  if(typeof generation!=='string'||!(/^(?:0|[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12})$/i.test(generation)))return;
+  if(stationReloadGeneration===null)stationReloadGeneration=generation;
+  else if(stationReloadGeneration!==generation){location.reload();return}
+ }catch{}finally{setTimeout(pollStationReload,1000)}
+}
+void pollStationReload();
+
+
+// Independent display power projection. No control calls or model/audio actions.
+const crtRoot=document.documentElement;
+const stationSuspended=()=>crtRoot.dataset.crtSuspended==='true';
+const crtReduced=matchMedia('(prefers-reduced-motion: reduce)');
+let crtCurrent=null,crtDesired=null,crtVersion=-1,crtTimer=0,crtBusy=false;
+// The text is a read-only progress projection; absence never means completed.
+function stationPowerProgress(h){
+ if(!h.enabled)return '';
+ const n=h.workerCount,p=h.pendingComputers,u=h.unconfirmedComputers;
+ if(Number.isSafeInteger(n)&&n>0)return 'Waiting for '+n+' '+(n===1?'worker':'workers')+'.';
+ if(Number.isSafeInteger(p)&&p>0)return 'Waiting for '+p+' '+(p===1?'computer':'computers')+'.';
+ if(Number.isSafeInteger(u)&&u>0)return u+' '+(u===1?'computer':'computers')+' not confirmed.';
+ if(h.unconfirmed===true)return 'Status not confirmed.';
+ return n===0&&h.allHostsHibernated===true?'':'Winding down.';
+}
+function setPowerProgress(text){if(text)crtRoot.dataset.crtProgress=text;else delete crtRoot.dataset.crtProgress;}
+function setStationSuspended(suspended){
+ const value=String(suspended);if(crtRoot.dataset.crtSuspended===value)return;
+ crtRoot.dataset.crtSuspended=value;
+ const solar=document.getElementById('sun-video');
+ if(suspended)solar?.pause();else if(document.body.dataset.stationSunVideo==='true')void solar?.play().catch(()=>{});
+ document.dispatchEvent(new Event('station-display-power'));
+}
+function animateStationPower(){
+ if(crtDesired===null||crtTimer||crtCurrent===crtDesired)return;
+ if(crtCurrent===null||crtReduced.matches){
+  crtCurrent=crtDesired;crtRoot.dataset.crt=crtCurrent?'off':'on';setStationSuspended(crtCurrent);return;
+ }
+ const target=crtDesired;setStationSuspended(target);crtRoot.dataset.crt=target?'powering-off':'powering-on';
+ crtTimer=setTimeout(()=>{crtTimer=0;crtCurrent=target;crtRoot.dataset.crt=target?'off':'on';animateStationPower()},1020);
+}
+async function pollStationPower(){
+ if(crtBusy)return;crtBusy=true;
+ try{
+  const res=await fetch('/api/hibernate',{cache:'no-store',signal:AbortSignal.timeout(1500)});
+  if(res.status===404&&crtCurrent===null){crtDesired=false;setPowerProgress('');animateStationPower();return}
+  if(!res.ok){if(crtDesired===true)setPowerProgress('Status not confirmed.');return}const {hibernate:h}=await res.json();
+  if(typeof h?.enabled!=='boolean'||!Number.isSafeInteger(h.version)||h.version<crtVersion)return;
+  crtVersion=h.version;crtDesired=h.enabled;setPowerProgress(stationPowerProgress(h));animateStationPower();
+ }catch{if(crtDesired===true)setPowerProgress('Status not confirmed.')}finally{crtBusy=false;setTimeout(pollStationPower,750)}
+}
+void pollStationPower();
+
 /* Independent right-column stacks: no shared row-bottom constraint. */
 const outputRoot=document.querySelector('.output');
 if(outputRoot){const left=document.createElement('div'),right=document.createElement('div');left.className='output-column output-left';right.className='output-column output-right';left.append(outputRoot.querySelector('.music-card'),outputRoot.querySelector('.storage-panel'));right.append(outputRoot.querySelector('#art-frame'),outputRoot.querySelector('.event-panel'));outputRoot.append(left,right)}
@@ -5,7 +63,7 @@ const $=id=>document.getElementById(id),txt=(id,v)=>{$(id).textContent=v??'—'}
 
 const glimmerConsole=document.createElement('section');glimmerConsole.className='glimmer-console';glimmerConsole.hidden=true;glimmerConsole.setAttribute('aria-label','Glimmer live output');
 const glimmerLines=document.createElement('div');glimmerLines.className='glimmer-lines';glimmerLines.setAttribute('role','log');glimmerConsole.append(glimmerLines);$('art-frame').append(glimmerConsole);
-const glimmerEvents=new Map(),glimmerSeen=new Map(),glimmerSourceText=new Map();let glimmerBusy=false,glimmerRun=null;
+const glimmerEvents=new Map(),glimmerSeen=new Map(),glimmerSourceText=new Map();let glimmerBusy=false,glimmerRun=null,glimmerThinking=null;
 function glimmerWrap(text){
  // Measure the actual monospace face and visible pane, not an arbitrary character limit.
  glimmerConsole.hidden=false;const probe=document.createElement('div');probe.className='glimmer-line';probe.style.visibility='hidden';glimmerLines.append(probe);
@@ -15,27 +73,36 @@ function glimmerWrap(text){
 }
 function renderGlimmer(){
  const now=Date.now();for(const [id,at] of glimmerSeen)if(now-at>=660000)glimmerSeen.delete(id);for(const [id,e] of glimmerEvents)if(now-e.at>=600000){e.el.remove();glimmerEvents.delete(id)}
- const rows=[...glimmerEvents.values()];if(rows.length){glimmerConsole.hidden=false;const rowHeight=rows[0].el.getBoundingClientRect().height||parseFloat(getComputedStyle(rows[0].el).lineHeight)||20;const capacity=Math.max(1,Math.floor(glimmerLines.clientHeight/rowHeight));for(const e of rows.slice(0,Math.max(0,rows.length-capacity))){e.el.remove();glimmerEvents.delete(e.id)}}
- while(glimmerSourceText.size>160)glimmerSourceText.delete(glimmerSourceText.keys().next().value);while(glimmerSeen.size>1000)glimmerSeen.delete(glimmerSeen.keys().next().value);glimmerConsole.hidden=glimmerEvents.size===0;
+ const rows=[...glimmerEvents.values()];for(const e of rows)e.el.hidden=false;
+ if(rows.length||glimmerThinking){glimmerConsole.hidden=false;const sample=rows[0]?.el||glimmerThinking;const rowHeight=sample.getBoundingClientRect().height||parseFloat(getComputedStyle(sample).lineHeight)||20;const capacity=Math.max(1,Math.floor(glimmerLines.clientHeight/rowHeight));for(const e of rows.slice(0,Math.max(0,rows.length-capacity))){e.el.remove();glimmerEvents.delete(e.id)}if(glimmerThinking&&glimmerEvents.size>=capacity)glimmerEvents.values().next().value.el.hidden=true}
+ while(glimmerSourceText.size>160)glimmerSourceText.delete(glimmerSourceText.keys().next().value);while(glimmerSeen.size>1000)glimmerSeen.delete(glimmerSeen.keys().next().value);glimmerConsole.hidden=glimmerEvents.size===0&&!glimmerThinking;
 }
 // Join consecutive public-output chunks; producer chunk boundaries are not line breaks.
 const glimmerInitialPhases=new Map();
-function glimmerLogicalEvents(value,now){const groups=[],run=glimmerRun||'initial';let init=glimmerInitialPhases.get(run),initGroup=null;for(const e of (Array.isArray(value.events)?value.events:[]).slice(-40)){
+function glimmerLogicalEvents(value,now){const groups=[],run=glimmerRun||'initial';let init=glimmerInitialPhases.get(run),initGroup=null,thinking=false,separated=false;for(const e of (Array.isArray(value.events)?value.events:[]).slice(-40)){
  if(!e||typeof e.id!=='string'||!['output','tool','status'].includes(e.kind)||typeof e.text!=='string'||!Number.isFinite(e.at)||e.at>now+5000||now-e.at>=600000)continue;
  const text=e.text.slice(0,240),phase=e.kind==='status'?text.trim().replace(/\.$/,''):'';
+ // The exact public status is transient; never add it to the durable-looking lines.
+ thinking=phase==='Thinking';
+ if(thinking){separated=true;continue}
  if(phase==='Writing')continue;
- if(['Starting','Reading prompt','Thinking'].includes(phase)){
+ if(['Starting','Reading prompt'].includes(phase)){
    if(!init){init={parts:[],at:e.at};glimmerInitialPhases.set(run,init)}
    if(!init.parts.includes(phase)){init.parts.push(phase);init.at=Math.max(init.at,e.at)}
    if(!initGroup){initGroup={id:'initial-status',kind:'status',at:init.at,text:''};groups.push(initGroup)}
    initGroup.text=init.parts.map(p=>p+'.').join(' ');initGroup.at=init.at;continue;
  }
- const last=groups.at(-1);if(e.kind==='output'&&last?.kind==='output'){last.text+=text;last.at=Math.max(last.at,e.at)}else groups.push({...e,text:phase==='Finished'?'Finished.':['Canceled','Cancelled'].includes(phase)?'Canceled.':text});
- }while(glimmerInitialPhases.size>40)glimmerInitialPhases.delete(glimmerInitialPhases.keys().next().value);return groups}
+ const last=groups.at(-1);if(e.kind==='output'&&!separated&&last?.kind==='output'){last.text+=text;last.at=Math.max(last.at,e.at)}else groups.push({...e,text:phase==='Finished'?'Finished.':['Canceled','Cancelled'].includes(phase)?'Canceled.':text});separated=false;
+ }while(glimmerInitialPhases.size>40)glimmerInitialPhases.delete(glimmerInitialPhases.keys().next().value);return {groups,thinking}}
+function showGlimmerThinking(active){
+ if(!active){glimmerThinking?.remove();glimmerThinking=null;return}
+ if(!glimmerThinking){glimmerThinking=document.createElement('div');glimmerThinking.className='glimmer-line';glimmerThinking.dataset.kind='status';glimmerThinking.dataset.transient='thinking';glimmerThinking.style.opacity='.68';glimmerThinking.style.fontStyle='italic';glimmerThinking.textContent='Thinking.'}
+ glimmerLines.append(glimmerThinking)
+}
 async function pollGlimmer(){
- if(glimmerBusy)return;glimmerBusy=true;try{const response=await fetch('/api/glimmer',{cache:'no-store',signal:AbortSignal.timeout(1500)});if(!response.ok)return;const value=await response.json();const now=Date.now();if(typeof value.run==='string')glimmerRun=value.run;for(const e of glimmerLogicalEvents(value,now)){const sourceId=(glimmerRun||'initial')+':'+e.id,text=e.text;if(glimmerSourceText.get(sourceId)===text)continue;glimmerSourceText.set(sourceId,text);const parts=glimmerWrap(text);for(const [i,part] of parts.entries()){const id=sourceId+':'+i,existing=glimmerEvents.get(id);if(existing){if(existing.el.textContent!==part){existing.el.textContent=part;existing.at=e.at;glimmerSeen.set(id,e.at)}continue}if(glimmerSeen.has(id))continue;
+ if(stationSuspended()||glimmerBusy)return;glimmerBusy=true;try{const response=await fetch('/api/glimmer',{cache:'no-store',signal:AbortSignal.timeout(1500)});if(!response.ok)return;const value=await response.json();const now=Date.now();if(typeof value.run==='string')glimmerRun=value.run;const projection=glimmerLogicalEvents(value,now);for(const e of projection.groups){const sourceId=(glimmerRun||'initial')+':'+e.id,text=e.text;if(glimmerSourceText.get(sourceId)===text)continue;glimmerSourceText.set(sourceId,text);const parts=glimmerWrap(text);for(const [i,part] of parts.entries()){const id=sourceId+':'+i,existing=glimmerEvents.get(id);if(existing){if(existing.el.textContent!==part){existing.el.textContent=part;existing.at=e.at;glimmerSeen.set(id,e.at)}continue}if(glimmerSeen.has(id))continue;
  const el=document.createElement('div');el.className='glimmer-line';el.dataset.kind=e.kind;el.textContent=part;glimmerLines.append(el);glimmerSeen.set(id,e.at);glimmerEvents.set(id,{id,at:e.at,el});}
- }}catch{}finally{glimmerBusy=false;renderGlimmer()}}
+ }showGlimmerThinking(projection.thinking)}catch{}finally{glimmerBusy=false;renderGlimmer()}}
 void pollGlimmer();setInterval(pollGlimmer,750);
 
 let latest=null,seenArt=null,streamedMedia=null;
@@ -186,13 +253,14 @@ function displayWeather(d){const w=d.weather?.value;if(!w){txt('temperature','�
  txt('temperature',(current?w.current:(w.periods[0]?.temp??'—'))+'°');txt('weather-desc',(current?(w.description||'Observed'):(w.periods[0]?.desc||'Hourly forecast')+' · forecast')+(fresh(d.weather,30*60000)?'':' · stale'));
  $('weather-hours').replaceChildren(...w.periods.slice(1,4).map(p=>{const s=document.createElement('span');s.append(document.createTextNode(new Date(p.at).toLocaleTimeString([], {hour:'numeric'})+' '));const b=document.createElement('b');b.textContent=p.temp+'°';s.append(b);return s}))
 }
-async function update(){try{const r=await fetch('/api/status',{cache:'no-store'});if(!r.ok)throw Error();latest=await r.json();if(streamedMedia?.at>latest.media?.at)latest.media=streamedMedia;displayOverviews(latest);displayProviderUsage(latest.providerUsage);renderAgents(latest);renderIII();displayCharts(latest);renderTicker(latest);displayAmbient(latest);displayWeather(latest);txt('updated','REFRESH '+ttime(latest.at))}catch{txt('bridge-text','Display data disconnected');$('bridge-dot').classList.remove('live');txt('updated','REFRESH FAILED')}}
+async function update(){if(stationSuspended())return;try{const r=await fetch('/api/status',{cache:'no-store'});if(!r.ok)throw Error();latest=await r.json();if(streamedMedia?.at>latest.media?.at)latest.media=streamedMedia;displayOverviews(latest);displayProviderUsage(latest.providerUsage);renderAgents(latest);renderIII();displayCharts(latest);renderTicker(latest);displayAmbient(latest);displayWeather(latest);txt('updated','REFRESH '+ttime(latest.at))}catch{txt('bridge-text','Display data disconnected');$('bridge-dot').classList.remove('live');txt('updated','REFRESH FAILED')}}
 document.addEventListener('station-media-state',e=>{
  const m=e.detail;if(!m?.value||!Number.isSafeInteger(m.at)||m.at<=(streamedMedia?.at||0))return;
  streamedMedia=m;if(latest&&m.at>=(latest.media?.at||0)){latest.media=m;displayAmbient(latest)}
 });
 document.addEventListener('station-art-mode',()=>{if(latest)displayAmbient(latest)});
-tick();setInterval(tick,1000);update();setInterval(update,2000);
+tick();setInterval(()=>{if(!stationSuspended())tick()},1000);update();setInterval(update,2000);
+document.addEventListener("station-display-power",()=>{if(!stationSuspended()){tick();void update();void pollGlimmer();void audioUpdate();void pollIII()}});
 
 
 // Deliberate, read-only drill-ins. No agent actions or playback controls.
@@ -238,6 +306,7 @@ for(const [selector,kind,label] of [['#signals','signals','Open local diagnostic
 const audioById=id=>document.getElementById(id);
 let audioBusy=false;
 async function audioUpdate(){
+ if(stationSuspended())return;
  if(audioBusy)return;audioBusy=true;
  try{
   const r=await fetch('/api/audio',{cache:'no-store'});if(!r.ok)throw Error();const d=await r.json();
@@ -312,7 +381,7 @@ if(new URLSearchParams(location.search).has('geometry')){
  function q(value,threshold){return Math.max(0,Math.min(255,Math.floor(value/7+threshold)*7))}
  const start=performance.now();
  function draw(){
-  if(!frame)return;
+  if(!frame||stationSuspended())return;
   if(!document.hidden){const t=reduced.matches?0:(performance.now()-start)/1000;
    for(const p of active){
     // Slowly domain-warp two wave axes. Hue varies coherently across space,
@@ -329,7 +398,8 @@ if(new URLSearchParams(location.search).has('geometry')){
   }
   if(!reduced.matches)schedule=setTimeout(draw,document.hidden?1000:frameMs)
  }
- function reset(){clearTimeout(schedule);build();draw()}
+ function reset(){clearTimeout(schedule);if(stationSuspended())return;build();draw()}
+ document.addEventListener('station-display-power',reset);
  addEventListener('resize',reset,{passive:true});reduced.addEventListener('change',reset);requestAnimationFrame(reset);
 })();
 
@@ -546,8 +616,10 @@ function createSolarPalette(){
  const wander=createSolarHueWander(undefined,{transitionScale:Math.max(1,SOLAR_HUE_TIME_SCALE*.15)}),palette=createSolarPalette();
  function resize(){const w=Math.min(960,innerWidth);c.width=w;c.height=Math.round(w*innerHeight/innerWidth);gl.viewport(0,0,c.width,c.height);gl.uniform2f(ur,c.width,c.height)}
  resize();addEventListener('resize',resize,{passive:true});
- function frame(ms){requestAnimationFrame(frame);if(document.hidden||ms-last<100)return;last=ms;if(solarStart===null)solarStart=ms;gl.uniform1f(ut,ms/1000);gl.uniform3fv(up,palette(wander((ms-solarStart)/1000*SOLAR_HUE_TIME_SCALE)));gl.drawArrays(gl.TRIANGLE_STRIP,0,4)}
- requestAnimationFrame(frame);
+ let solarFrame=0;
+ function frame(ms){solarFrame=0;if(stationSuspended())return;solarFrame=requestAnimationFrame(frame);if(document.hidden||ms-last<100)return;last=ms;if(solarStart===null)solarStart=ms;gl.uniform1f(ut,ms/1000);gl.uniform3fv(up,palette(wander((ms-solarStart)/1000*SOLAR_HUE_TIME_SCALE)));gl.drawArrays(gl.TRIANGLE_STRIP,0,4)}
+ if(!stationSuspended())solarFrame=requestAnimationFrame(frame);
+ document.addEventListener("station-display-power",()=>{if(stationSuspended()){cancelAnimationFrame(solarFrame);solarFrame=0}else if(!solarFrame)solarFrame=requestAnimationFrame(frame)});
  }catch{document.body.dataset.stationSolarSim='false';document.body.dataset.stationSun='true'}
 })();
 
@@ -635,6 +707,7 @@ function renderIII(){
  txt('iii-fresh',Date.now()-iiiCurrent.at>900000?'Feed last read '+ago(iiiCurrent.at):'Latest submission');requestAnimationFrame(fitIIIText);
 }
 async function pollIII(){
+ if(stationSuspended())return;
  try{
   const response=await fetch('/api/iii',{cache:'no-store'});if(!response.ok)return;
   const j=await response.json();if(!j?.xml||typeof j.xml!=='string'||j.xml.length>262144||/<!DOCTYPE|<!ENTITY/i.test(j.xml))return;

@@ -95,11 +95,11 @@ export function selectedTalkVoice(query){
  for(const m of q.matchAll(selector))if(positive(m)){const v=m[1];found.push(/^[FM][1-5]$/i.test(v)?v.toUpperCase():/^(?:builtin|built-in|espeak)$/i.test(v)?'builtin':'owner')}
  const choices=[...new Set(found)];return choices.length===1?choices[0]:'M5'
 }
-export async function timerAction(op,args,{query,job,connected,standingTalk=false,loadAudio,renderSpeech,call=rainTimers,signal,projectTalk}={}){
+export async function timerAction(op,args,{query,job,connected,standingTalk=false,ownerOperator=false,loadAudio,renderSpeech,call=rainTimers,signal,projectTalk}={}){
  if(!enums.includes(op)||!connected?.())throw Error('Use a current explicit owner timer/alarm/speaker request.')
  // Standing speech is a host policy only; all other operations retain current intent checks.
  const allowed=op==='talk'&&standingTalk===true&&typeof query==='string'&&!talkDeclined(query)
- if(!allowed&&!timerIntent(op,query))throw Error('Use a current explicit owner timer/alarm/speaker request.')
+ if(!ownerOperator&&!allowed&&!timerIntent(op,query))throw Error('Use a current explicit owner timer/alarm/speaker request.')
  if(op==='timer_list')return call({op:'list'},{signal})
  const rid=id(args.id),target=['timer_cancel','timer_rename','timer_sound'].includes(op)?id(args.timerId):undefined
  let request
@@ -112,7 +112,7 @@ export async function timerAction(op,args,{query,job,connected,standingTalk=fals
    if(!Number.isSafeInteger(dueAt))throw Error('Invalid alarm time.')
    request={op:'alarm',id:rid,name:text(args.name,100),dueAt}
  }else if(op==='talk'){
-   const speech=text(args.text,220),voice=selectedTalkVoice(query)
+   const speech=text(args.text,220),voice=ownerOperator?(args.voice||'M5'):selectedTalkVoice(query)
    if(!/^(?:builtin|[FM][1-5]|owner)$/.test(voice))throw Error('Choose builtin, F1â€“F5, M1â€“M5, or owner.')
    // Unrequested alternate arguments and profiles cannot select a different voice.
    const observedAt=Date.now(),prior=await call({op:'list'},{signal})

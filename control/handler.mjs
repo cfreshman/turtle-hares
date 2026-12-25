@@ -1,6 +1,6 @@
 import {addressedAgent,addressedAgents,dictatedAgent,routingRoster} from './agent-directory.mjs'
 import {profileKey} from './agent-panel.mjs'
-import {inspectMessage,routingText} from './handler-intelligence.mjs'
+import {inspectMessage,routingText,ROUTING_DEADLINE_MS} from './handler-intelligence.mjs'
 import {possibleQuickMedia,quickForRouting,quickParts} from './quick-media.mjs'
 const privateNote=/https?:|[\w.-]+@|[\r\n\x60]|\d{7}|[\w-]{32,}|secret|private key|bearer|password|api[_ -]?key/i
 const short=s=>typeof s==='string'&&s.trim()&&s.length<=190&&!privateNote.test(s)?s.trim():null
@@ -218,7 +218,7 @@ export function phoneHandler({db,mobile,read,write,pool,models=()=>[],inventory,
      const named=addressedAgent(q,local)||localReply(j,local)
      return named?.kind==='local'&&!j.phone.photo?destination(named,'named-local'):{reason:'local'}
    }
-   const entries=await directory(device)
+   const rosterStart=performance.now(),entries=await directory(device),rosterMs=Math.round(performance.now()-rosterStart)
    if(!mobile.owns(device))return {reason:'local'}
    const multiple=addressedAgents(q,entries)
    if(multiple)return {reason:'named-multiple',recipients:multiple,judgment:{recipientIntent:{kind:'multiple',chosen:multiple.map(x=>x.ref)}}}
@@ -249,7 +249,7 @@ export function phoneHandler({db,mobile,read,write,pool,models=()=>[],inventory,
    const voiceRoute=voiceWork.test(q)||enroll.test(q)||voicePost&&wording.test(q)
    if(voiceRoute&&(!j.phone.jev||!possibleQuickMedia(q)))return {reason:'voice-owner',explicit:true,recipient:'coordinator'}
    if(!j.phone.jev)return {reason:'default'}
-   const options=candidates(device,target==='auto'),signal=AbortSignal.timeout(2650)
+   const options=candidates(device,target==='auto'),signal=AbortSignal.timeout(ROUTING_DEADLINE_MS)
    const {turns,bindings}=recentExchanges(j,entries)
    const quoted=quotedReply(q,turns)
    if(quoted){
@@ -260,8 +260,9 @@ export function phoneHandler({db,mobile,read,write,pool,models=()=>[],inventory,
        return {id:owner.id,worker:owner.worker,explicit:!owner.worker,recipient:owner.key,reason:'quoted-turn',anchor:binding.row}
      }
    }
-   let judgment
+   let judgment;const assessmentStart=performance.now()
    try{judgment=await assess(q,options,signal,undefined,turns,entries.map(x=>x.descriptor),j.phone.dictated===true)}catch{judgment={ok:false,reason:signal.aborted&&signal.reason?.name==='TimeoutError'?'timed out':'unavailable'}}
+   judgment={...judgment,routingTiming:{...judgment?.routingTiming,rosterMs,assessmentMs:Math.round(performance.now()-assessmentStart)}};
    if(!judgment?.ok&&deferredNamed)return destination(named,spoken?'dictated-address':'named')
    if(!judgment?.ok)return voiceRoute?{reason:'voice-owner',explicit:true,recipient:'coordinator'}:{reason:'default',error:judgment?.reason,judgment:judgment||{ok:false},...(turns.length?{explicit:true}:{})}
    const quickMedia=quickForRouting(judgment)

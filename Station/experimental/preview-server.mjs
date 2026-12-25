@@ -70,6 +70,23 @@ http.createServer(async(req,res)=>{
  if(range){const m=/^bytes=(\d+)-(\d*)$/.exec(range);if(!m){res.writeHead(416,{'Content-Range':'bytes */'+video.length});res.end();return}start=Number(m[1]);end=m[2]?Math.min(Number(m[2]),end):end;if(start>end||start>=video.length){res.writeHead(416,{'Content-Range':'bytes */'+video.length});res.end();return}}
  const part=video.subarray(start,end+1),headers={'Content-Type':'video/mp4','Content-Length':part.length,'Accept-Ranges':'bytes','Cache-Control':'public,max-age=86400','X-Content-Type-Options':'nosniff'};if(range)headers['Content-Range']='bytes '+start+'-'+end+'/'+video.length;res.writeHead(range?206:200,headers);res.end(part);return
  }
+ else if(u.pathname==='/api/hibernate'){
+  let h;try{h=JSON.parse(await readFile(join(local,'hibernate-controller.json'),'utf8'))}catch(error){if(error.code==='ENOENT')h={enabled:false,version:0};else throw error}
+  if(typeof h?.enabled!=='boolean'||!Number.isSafeInteger(h.version)||h.version<0)throw Error('Invalid display power state');
+  // Expose only measured counts, not owner IDs, receipts, labels or messages.
+  const current=Number.isSafeInteger(h.measuredAt)&&h.measuredAt<=Date.now()&&Date.now()-h.measuredAt<=60000;
+  const workerCount=current&&Number.isSafeInteger(h.workerCount)&&h.workerCount>=0?h.workerCount:null;
+  const hosts=current&&Array.isArray(h.hosts)?h.hosts:null;
+  const computers=hosts?.filter(x=>['pc','macold','macbroke','rain'].includes(x?.id));
+  const unknown=x=>!x||!['active','pending','draining','resuming','hibernated'].includes(x.state);
+  const progress={workerCount,pendingComputers:computers?computers.filter(x=>!unknown(x)&&x.state!=='hibernated').length:null,unconfirmedComputers:computers?computers.filter(unknown).length:null,unconfirmed:!!hosts?.some(unknown),allHostsHibernated:!!hosts?.length&&hosts.every(x=>x?.state==='hibernated')};
+  data=Buffer.from(JSON.stringify({hibernate:{enabled:h.enabled,version:h.version,...progress}}));type='application/json';
+ }
+ else if(u.pathname==='/api/reload-generation'){
+  let generation='0';try{({generation}=JSON.parse(await readFile(join(here,'reload-generation.json'),'utf8')))}catch(error){if(error.code!=='ENOENT')throw error}
+  if(typeof generation!=='string'||!(/^(?:0|[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12})$/i.test(generation)))throw Error('Invalid Station reload generation');
+  data=Buffer.from(JSON.stringify({generation}));type='application/json';
+ }
  else if(u.pathname==='/api/glimmer'){data=Buffer.from(JSON.stringify(await readGlimmerEvents()));type='application/json'}
  else if(u.pathname==='/api/iii'){const entry=iiiFeed();data=Buffer.from(JSON.stringify(entry));type='application/json'}
  else if(sources.has(u.pathname)){const f=sources.get(u.pathname);data=await readFile(join(here,f));type=mimes[f]}
@@ -82,6 +99,7 @@ else if(u.pathname==='/api/audio'){
  else if(shared.has(u.pathname)||/^\/three\/[A-Za-z0-9_./-]+\.js$/.test(u.pathname)&&!u.pathname.includes('..')){
  const r=await fetch(base+u.pathname+(u.pathname==='/ambient.png'?u.search:''),{redirect:'error',signal:AbortSignal.timeout(4000)});if(!r.ok){res.writeHead(r.status);res.end();return};data=Buffer.from(await r.arrayBuffer());type=r.headers.get('content-type')||'application/octet-stream'}
  else{res.writeHead(404);res.end();return}
+ if(u.pathname==='/')console.log('[station-page] '+Date.now());
  res.writeHead(200,{'Content-Type':type,'Content-Length':data.length,'Cache-Control':'no-store','X-Content-Type-Options':'nosniff','Content-Security-Policy':"default-src 'none'; script-src 'self' 'unsafe-inline'; style-src 'self'; font-src 'self'; media-src 'self'; img-src 'self' data: http: https:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'"});res.end(data)
  }catch{res.writeHead(503);res.end()}
 }).listen(18773,'127.0.0.1',()=>console.log('Station experimental preview only'));

@@ -278,10 +278,10 @@ export function runFunctionalCase(root,args,signal){
    }catch{settle(signal.aborted?'interrupted':'failed',null)}
  })
 }
-export function nightlyFunctional({folder,root,whenIdle,clock=()=>new Date(),store=reportStore(folder),cases=()=>functionalCases(root),runCase=(args,signal)=>runFunctionalCase(root,args,signal)}){
+export function nightlyFunctional({folder,root,whenIdle,clock=()=>new Date(),store=reportStore(folder),cases=()=>functionalCases(root),runCase=(args,signal)=>runFunctionalCase(root,args,signal),isSuspended=()=>false}){
  let timer=null,checking=false,stopped=false
  async function tick(){
-   if(stopped||checking)return false
+   if(stopped||checking||isSuspended())return false
    const day=nightlyDate(clock())
    if(!day)return false
    checking=true

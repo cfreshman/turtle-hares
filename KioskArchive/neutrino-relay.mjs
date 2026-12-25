@@ -3,12 +3,13 @@ import http from 'node:http';
 import {randomBytes,randomUUID,timingSafeEqual} from 'node:crypto';
 import {writeFileSync,readFileSync} from 'node:fs';
 import {join} from 'node:path';
+import {macbrokeModeFiles} from './neutrino-hibernate.mjs';
 const MODEL='neutrino-2', PORT=18770, MAX_CHUNK=256*1024;
-export const relayRoutes=new Set(['/neutrino_poll','/neutrino_chunk']);
+export const relayRoutes=new Set(['/neutrino_poll','/neutrino_chunk','/neutrino_management']);
 const uuid=s=>typeof s==='string'&&/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(s);
 async function body(req,max=Infinity){const len=Number(req.headers['content-length']);if(!Number.isSafeInteger(len)||len<1||len>max)throw Error('Invalid envelope');let n=0;const chunks=[];for await(const chunk of req){n+=chunk.length;if(n>len||n>max)throw Error('Invalid envelope');chunks.push(chunk)}if(n!==len)throw Error('Invalid envelope');return JSON.parse(Buffer.concat(chunks).toString('utf8'))}
 function json(res,status,value){if(res.destroyed)return;res.writeHead(status,{'Content-Type':'application/json','Cache-Control':'no-store'});res.end(JSON.stringify(value))}
-export function makeNeutrinoRelay({keyFile,port=PORT,clock=Date.now}={}){
+export function makeNeutrinoRelay({keyFile,port=PORT,clock=Date.now,managementRoot=process.env.LOCALAPPDATA&&join(process.env.LOCALAPPDATA,'OrbitLocal')}={}){
  if(typeof keyFile!=='string'||!keyFile)throw Error('Private loopback key file required');
  let token;
  try{token=loadRelayToken(keyFile)}catch(error){
@@ -18,9 +19,12 @@ export function makeNeutrinoRelay({keyFile,port=PORT,clock=Date.now}={}){
   catch(e){if(e?.code!=='EEXIST')throw e;token=loadRelayToken(keyFile)}
  }
  let lastSeen=0,contextWindow=0,job=null,closed=false;
+ const management=managementRoot?macbrokeModeFiles(managementRoot,clock):null;
+ const hibernating=()=>{try{return management?.desired()?.enabled===true}catch{return true}};
+ const modeReady=()=>{try{const mode=management?.desired();return !mode||!mode.enabled&&management.status(mode).state==='active'}catch{return false}};
  const secret=Buffer.from('Bearer '+token);
  const auth=req=>{const incoming=Buffer.from(String(req.headers.authorization||''));return incoming.length===secret.length&&timingSafeEqual(incoming,secret)};
- function state(){return {available:clock()-lastSeen<45000&&contextWindow>0,context:contextWindow,busy:!!job}}
+ function state(){return {available:modeReady()&&clock()-lastSeen<45000&&contextWindow>0,context:contextWindow,busy:!!job}}
  function finish(j,reason){if(job!==j)return;job=null;if(j.res.destroyed)return;if(reason==='error')j.res.destroy();else j.res.end()}
  const proxy=http.createServer(async(req,res)=>{
   if(!auth(req)){json(res,401,{error:'Unauthorized'});return}
@@ -42,10 +46,15 @@ export function makeNeutrinoRelay({keyFile,port=PORT,clock=Date.now}={}){
   if(req.method!=='POST'||req.headers['content-type']!=='application/json'){json(res,404,{error:'Not found'});return true}
   try{
    if(closed){json(res,503,{error:'Relay unavailable'});return true}
-   const v=await body(req,MAX_CHUNK*2);
+   const v=await body(req,req.url==='/neutrino_management'?2048:MAX_CHUNK*2);
+   if(req.url==='/neutrino_management'){
+    if(!management||!uuid(v.worker)||Object.keys(v).some(k=>!['worker','ack'].includes(k)))throw Error('Invalid management envelope');
+    json(res,200,management.heartbeat(v.ack));return true;
+   }
    if(req.url==='/neutrino_poll'){
     if(v.model!==MODEL||!uuid(v.worker)||!Number.isSafeInteger(v.context)||v.context<8192||v.context>131072)throw Error('Invalid Mac status');
     lastSeen=clock();contextWindow=v.context;
+    if(hibernating()||!modeReady()){json(res,200,{job:null});return true;}
     if(job&&!job.worker){job.worker=v.worker;job.lastAt=clock()}
     const assigned=job&&job.worker===v.worker&&job.seq===0?{id:job.id,body:job.input}:null;
     json(res,200,{job:assigned});return true;

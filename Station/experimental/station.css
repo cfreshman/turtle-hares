@@ -753,3 +753,60 @@ body[data-station-solar-sim=true] .header,body[data-station-solar-sim=true] .ben
 .glimmer-lines{height:100%;min-height:0;display:flex;flex-direction:column;justify-content:flex-start;overflow:hidden;gap:0}
 .glimmer-line{flex:none;color:#fff;font:400 13px/1.3 var(--mono);min-height:1.3em;overflow:hidden;white-space:pre;text-overflow:clip}
 @media(min-width:1800px) and (min-height:1040px){.glimmer-console{inset:14px}.glimmer-line{font-size:17px}}
+
+
+/* CRT power cycle: the whole live picture, then phosphor line and center dot. */
+html:is([data-crt="pending"],[data-crt="off"],[data-crt="powering-off"],[data-crt="powering-on"]){background:#000!important;overflow:hidden}
+html:is([data-crt="pending"],[data-crt="off"]) body{visibility:hidden;opacity:0;pointer-events:none}
+html:is([data-crt="pending"],[data-crt="off"]) body *{animation-play-state:paused!important}
+html:is([data-crt="pending"],[data-crt="off"]) dialog,html:is([data-crt="pending"],[data-crt="off"]) dialog::backdrop{visibility:hidden!important;opacity:0!important}
+html:is([data-crt="powering-off"],[data-crt="powering-on"]) body{
+  transform-origin:50vw 50dvh;animation:station-crt-picture 1000ms linear both;pointer-events:none;
+}
+html:is([data-crt="powering-off"],[data-crt="powering-on"])::after,
+html:is([data-crt="powering-off"],[data-crt="powering-on"])::before{
+  content:"";position:fixed;z-index:2147483646;left:50%;top:50%;pointer-events:none;
+  background:#f4fbff;
+}
+html:is([data-crt="powering-off"],[data-crt="powering-on"])::after{
+  width:100vw;height:3px;border-radius:50%;box-shadow:0 0 9px 2px #a6deea,0 0 22px 4px #d8f7ff40;
+  animation:station-crt-line 1000ms linear both;
+}
+html:is([data-crt="powering-off"],[data-crt="powering-on"])::before{
+  width:5px;height:5px;border-radius:50%;box-shadow:0 0 9px 3px #c5ecf5aa,0 0 24px 6px #76bee640;
+  animation:station-crt-dot 1000ms linear both;
+}
+html[data-crt="powering-on"] body,html[data-crt="powering-on"]::before,html[data-crt="powering-on"]::after{animation-direction:reverse}
+@keyframes station-crt-picture{
+  0%{transform:scaleY(1);filter:brightness(1);opacity:1}
+  24%{transform:scaleY(.89);filter:brightness(1.04);opacity:1}
+  41%{transform:scaleY(.014);filter:brightness(1.65);opacity:1}
+  44%{transform:scaleY(.003);filter:brightness(1.75);opacity:.7}
+  49%,100%{transform:scaleY(.001);filter:brightness(1.75);opacity:0}
+}
+@keyframes station-crt-line{
+  0%,37%{transform:translate(-50%,-50%) scaleX(1);opacity:0}
+  44%,50%{transform:translate(-50%,-50%) scaleX(1);opacity:1}
+  62%{transform:translate(-50%,-50%) scaleX(.52);opacity:.95}
+  75%{transform:translate(-50%,-50%) scaleX(.004);opacity:.82}
+  78%,100%{transform:translate(-50%,-50%) scaleX(.004);opacity:0}
+}
+@keyframes station-crt-dot{
+  0%,68%{transform:translate(-50%,-50%) scale(.7);opacity:0}
+  76%{transform:translate(-50%,-50%) scale(1);opacity:1}
+  87%{transform:translate(-50%,-50%) scale(.65);opacity:.52}
+  100%{transform:translate(-50%,-50%) scale(.18);opacity:0}
+}
+@media(prefers-reduced-motion:reduce){
+  html:is([data-crt="powering-off"],[data-crt="powering-on"]) body{animation:none!important}
+  html[data-crt="powering-off"] body{visibility:hidden}
+  html:is([data-crt="powering-off"],[data-crt="powering-on"])::before,
+  html:is([data-crt="powering-off"],[data-crt="powering-on"])::after{display:none}
+}
+
+/* Only after the CRT has collapsed: plain status on black, no dashboard or card. */
+html[data-crt="off"][data-crt-progress]::after{
+ content:attr(data-crt-progress);position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);
+ z-index:2147483646;color:#fff;background:none;box-shadow:none;pointer-events:none;
+ font:400 18px/1.4 var(--mono);white-space:nowrap;letter-spacing:0;
+}

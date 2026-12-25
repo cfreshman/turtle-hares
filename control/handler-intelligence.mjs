@@ -136,11 +136,15 @@ export function recipientIntent(answers,agents,questions){
  if(contact>=.7&&noContact<.3&&response>=.7)return {...data,kind:'fallback'}
  return {...data,kind:'unclear'}
 }
-export async function inspectMessage(text,candidates=[],signal=AbortSignal.timeout(3500),ask=judgeState,history=[],roster=[],dictated=false){
- const item=questionFor(text,candidates,history,roster,dictated)
+// Routing has a separate bounded deadline; the provider publishes no two-second SLA.
+export const ROUTING_DEADLINE_MS=6500;
+const routingJudge=(body,signal)=>judgeState(body,signal,{timeout:6000});
+export async function inspectMessage(text,candidates=[],signal=AbortSignal.timeout(ROUTING_DEADLINE_MS),ask=routingJudge,history=[],roster=[],dictated=false){
+ const start=performance.now();const item=questionFor(text,candidates,history,roster,dictated)
  if(!item)return {ok:false,reason:'private or out of bounds'}
- const r=await ask(item.body,signal)
- if(!r.ok)return r
+ const built=Math.round(performance.now()-start),r=await ask(item.body,signal);
+ const routingTiming={buildMs:built,questions:Object.keys(item.body.questions).length,agentCount:Object.keys(item.body.state.agents||{}).length,contextTurns:Object.keys(item.body.state.recent||{}).length,service:r.timing,...(Number.isInteger(r.status)?{httpStatus:r.status}:{})};
+ if(!r.ok)return {...r,routingTiming};
  const a=r.answers||{},intent=choice(a.intent,purpose)
  const quickMedia=quickDecision(a,item.body.questions,item.body.state.quickLevels,item.body.state.quickParts)
  const recipient=choice(a.recipient,item.body.questions.recipient?.criteria||{})
@@ -158,7 +162,7 @@ export async function inspectMessage(text,candidates=[],signal=AbortSignal.timeo
  const distinct=exchange&&exchange.p>=thresholds.preferred&&exchange.confidence>=thresholds.separation
  const reference=distinct&&continuation>=thresholds.match&&Object.hasOwn(item.body.state.threads||{},exchange.key)?exchange.key:undefined
  const unclear=hasContext&&!reference&&!(distinct&&exchange.key==='new_topic'&&continuation<.28)
- return {ok:true,model:r.model,ms:r.ms,...(quickMedia?{quickMedia}:{}),intent,match,subject,scores,index,ratings:ratings(a),recipient,address,...(route?{recipientIntent:route}:{}),directAddress:address===legacyAddress?prob(a.directAddress):undefined,agentCount:Object.keys(item.body.state.agents||{}).length,...(hasContext?{reference,unclear,continuation,exchange,contextTurns:Object.keys(item.body.state.recent).length}:{})}
+ return {ok:true,model:r.model,ms:r.ms,routingTiming,...(quickMedia?{quickMedia}:{}),intent,match,subject,scores,index,ratings:ratings(a),recipient,address,...(route?{recipientIntent:route}:{}),directAddress:address===legacyAddress?prob(a.directAddress):undefined,agentCount:Object.keys(item.body.state.agents||{}).length,...(hasContext?{reference,unclear,continuation,exchange,contextTurns:Object.keys(item.body.state.recent).length}:{})}
 }
 export function partsOf(text){
  if(!routingText(text))return []

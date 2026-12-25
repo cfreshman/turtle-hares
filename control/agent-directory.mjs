@@ -64,7 +64,9 @@ export async function routingRoster({db,device,models,pool,inventory=async()=>nu
    const aliasNames=aliasesFor(row,pool,worker)
    const preferred=!!worker&&primary?.threadId===worker.threadId
    const qualifiers=[host,role,worker?.slot,worker?.thinking].filter(Boolean)
-   const descriptor={ref,name,role,host,enabled,chat:['coordinator','worker','local','pi','mac','runtime'].includes(kind),...(row.monikers?{monikers:row.monikers}:{}),...(preferred?{preferred:true}:{})}
+   // Spoken forms identify Neutrino to Jev; they do not alter deterministic routing aliases.
+   const monikers=row.provider==='th-mac-neutrino'&&row.model==='neutrino-2'?[...new Set([...(row.monikers||[]),'Nematron','Nemotron'])]:row.monikers
+   const descriptor={ref,name,role,host,enabled,chat:['coordinator','worker','local','pi','mac','runtime'].includes(kind),...(monikers?{monikers}:{}),...(preferred?{preferred:true}:{})}
    return {key,kind,row,ref,enabled,preferred,descriptor,aliases:aliasNames,
      qualifiers:qualifiers.map(addressLabel),worker:worker&&{...worker,actor:desktopLabel(worker.model)}}
  })

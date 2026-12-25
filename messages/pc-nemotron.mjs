@@ -12,7 +12,7 @@ const uuid=s=>typeof s==='string'&&/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}
 // The single persistent CPU child holds one model and up to two distinct
 // streams. Each JSON exchange is serialized; no microphone or network here.
 export function pcNemotron({launch=()=>spawn(python,['-B',script,modelDir],{stdio:['pipe','pipe','ignore'],windowsHide:true}),idleMs=600000}={}){
- let proc=null,ready=null,waiting=null,serial=Promise.resolve(),timer,users=0
+ let proc=null,ready=null,waiting=null,serial=Promise.resolve(),timer,users=0,parked=false,retiring=null
  function terminate(error=Error('Nemotron decoder stopped.')){
    const c=proc;proc=null;clearTimeout(timer)
    if(waiting){clearTimeout(waiting.timer);waiting.reject(error);waiting=null}
@@ -22,6 +22,8 @@ export function pcNemotron({launch=()=>spawn(python,['-B',script,modelDir],{stdi
  }
  function idle(){clearTimeout(timer);if(users===0&&proc){timer=setTimeout(()=>{if(users===0)terminate()},idleMs);timer.unref?.()}}
  function ensure(){
+   if(parked)return Promise.reject(Error("Nemotron is hibernating."))
+   if(retiring)return retiring.then(()=>ensure())
    if(proc&&ready)return ready.promise
    let c
    try{c=launch()}catch(e){return Promise.reject(e)}
@@ -66,6 +68,7 @@ export function pcNemotron({launch=()=>spawn(python,['-B',script,modelDir],{stdi
    return task
  }
  function open(session=randomUUID()){
+   if(parked)throw Error("Nemotron is hibernating.")
    if(!uuid(session))throw Error('Invalid recording ID.')
    users++;clearTimeout(timer)
    let next=0,bytes=0,closed=false,queued=0
@@ -101,7 +104,22 @@ export function pcNemotron({launch=()=>spawn(python,['-B',script,modelDir],{stdi
    return {push,finish,cancel,bytes:()=>bytes}
  }
  function warm(){return ensure().then(()=>{idle();return true})}
- return {open,warm,close:()=>terminate()}
+ // Park only this owned process, never a live stream or another host.
+ async function park(){
+   if(users)return {state:'busy'}
+   parked=true
+   if(proc&&!retiring){
+     const c=proc
+     const exited=new Promise(resolve=>{if(c.exitCode!=null)resolve();else c.once('exit',resolve)})
+     retiring=exited.then(()=>{retiring=null})
+     terminate()
+   }
+   if(!retiring)return {state:'unloaded'}
+   const done=await Promise.race([retiring.then(()=>true),new Promise(resolve=>{const t=setTimeout(()=>resolve(false),8000);t.unref?.()})])
+   return {state:done?'unloaded':'pending'}
+ }
+ async function resume(){parked=false;await warm();return {state:'ready'}}
+ return {open,warm,park,resume,unpark:()=>{parked=false},close:()=>terminate()}
 }
 export const nemotron=pcNemotron()
 export async function transcribeNemotron(data,{active=()=>true,progress,service=nemotron}={}){

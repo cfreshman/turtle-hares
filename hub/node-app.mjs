@@ -35,7 +35,7 @@ export function createNodeApp({worker,desktopHash,siteDir,stateDir,origin='http:
    // event from an unverified/failed write or inspect encrypted content.
    if(route==='board-write'&&typeof data.key==='string')await automations.publish('board.write',{id:data.key,at:Date.now(),payload:{role:a.role}})
  }
- const {server,wake,sendToPC}=createRealtimeServer({...auth,dispatch:async(a,route,data)=>{
+ const {server,wake,sendToPC}=createRealtimeServer({...auth,hibernateMode:owner=>automations.rainMode(owner),hibernateStatus:(owner,state)=>automations.rainStatus(owner,state),dispatch:async(a,route,data)=>{
    if(automationRoute(route))return a.expires<=Date.now()?{status:401,body:{error:'Pairing changed.'},revoked:true}:automations.request(a,route,data)
    const result=await auth.dispatch(a,route,data)
    if(result.status>=200&&result.status<300&&route==='send')void publishAutomationEvent(a,route,data).catch(()=>{})
@@ -127,7 +127,7 @@ export function createNodeApp({worker,desktopHash,siteDir,stateDir,origin='http:
    }catch(e){if(!res.headersSent)send(res,e.status||400,JSON.stringify({error:'Could not complete request.'}),{'Content-Type':'application/json'});else res.destroy()}
    finally{active--;if(uploading)large--}
  }})
- const automations=createAutomationLane({path:resolve(stateDir,'automations.sqlite'),paired:auth.paired,currentOwner:auth.currentOwner,wake})
+ const automations=createAutomationLane({path:resolve(stateDir,'automations.sqlite'),paired:auth.paired,currentOwner:auth.currentOwner,wake,admissionsPaused:()=>existsSync(resolve(stateDir,'pause-automation-admissions'))})
  const archive=dictationArchive({db,bucket,paired:auth.paired,sendToPC})
  const blobs=pcBlobRelay({db,bucket,paired:auth.paired,sendToPC});bucket.setArchivedRead(blobs.read)
  // Opt-in only after the operator has checked the real paired PC archive audit.

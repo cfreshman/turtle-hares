@@ -61,21 +61,25 @@ function visualTargets(visual,reference,dt){
  return {ref,peak:rms,bass:relative*(.78+.22*lows),energy:relative};
 }
 function envelope(current,target,dt){return current+(target-current)*(1-Math.exp(-dt/(target>current?.014:.075)))}
-let stream=null,polling=false;
-async function poll(){const t=performance.now();try{const r=await fetch('/api/features',{cache:'no-store',signal:AbortSignal.timeout(2000)});if(r.ok)accept(await r.json())}catch(e){}if(polling)setTimeout(poll,Math.max(0,40-(performance.now()-t)))}
-function fallback(){stream?.close();stream=null;if(!polling){polling=true;void poll()}}
+const displaySleeping=()=>document.documentElement.dataset.crtSuspended==='true';
+let stream=null,polling=false,generation=0,pollTimer=0,featureTimer=0,frameRequest=0;
+async function poll(epoch){if(displaySleeping()||epoch!==generation)return;const t=performance.now();try{const r=await fetch('/api/features',{cache:'no-store',signal:AbortSignal.timeout(2000)});if(r.ok){const data=await r.json();if(epoch===generation&&!displaySleeping())accept(data)}}catch(e){}if(polling&&epoch===generation&&!displaySleeping())pollTimer=setTimeout(()=>poll(epoch),Math.max(0,40-(performance.now()-t)))}
+function fallback(epoch){if(displaySleeping()||epoch!==generation)return;stream?.close();stream=null;if(!polling){polling=true;void poll(epoch)}}
 function connectFeatures(){
+ if(displaySleeping())return;const epoch=++generation;polling=false;
  try{stream=new EventSource('/api/features');
-  stream.onmessage=e=>{try{accept(JSON.parse(e.data))}catch{}};
-  stream.addEventListener('media',e=>{try{const sample=JSON.parse(e.data),source=sample.value?.source;if(source&&source!==visualSource){visualSource=source;visualRef=.001}document.dispatchEvent(new CustomEvent('station-media-state',{detail:sample}))}catch{}});
-  stream.onerror=fallback;
-  setTimeout(()=>{if(!lastFeature)fallback()},2500);
- }catch{fallback()}
+  stream.onmessage=e=>{if(epoch!==generation||displaySleeping())return;try{accept(JSON.parse(e.data))}catch{}};
+  stream.addEventListener('media',e=>{if(epoch!==generation||displaySleeping())return;try{const sample=JSON.parse(e.data),source=sample.value?.source;if(source&&source!==visualSource){visualSource=source;visualRef=.001}document.dispatchEvent(new CustomEvent('station-media-state',{detail:sample}))}catch{}});
+  stream.onerror=()=>fallback(epoch);
+  featureTimer=setTimeout(()=>{if(!lastFeature||performance.now()-lastFeature>2500)fallback(epoch)},2500);
+ }catch{fallback(epoch)}
 }
-if(!preview)connectFeatures();
+function stopFeatures(){generation++;polling=false;stream?.close();stream=null;clearTimeout(pollTimer);clearTimeout(featureTimer);lastFeature=0;lastPlaying=0;frame.playing=false;}
+if(!preview&&!displaySleeping())connectFeatures();
 function setMode(on){if(active===on)return;active=on;canvas.style.display=on?'block':'none';gallery.style.visibility=on?'hidden':'visible';document.documentElement.dataset.mode=on?'music':'gallery';tile.dataset.music=on?'true':'false';if(!on)document.dispatchEvent(new Event('station-art-mode'))}
 const start=performance.now();
 function tick(now){
+  frameRequest=0;if(displaySleeping())return;
   if(preview){const t=(now-start)/1000,mode=new URLSearchParams(location.search).get('level');const a=mode==='low'?.04:mode==='high'?.06:.05+.01*Math.sin(t*5);accept({playing:true,bands:[a,a*.85,a*.75,a*.55,a*.25,a*.2]})}
   const live=frame.playing && now-lastFeature<2200;const on=live||(lastPlaying>0&&now-lastPlaying<3000);
   setMode(on);
@@ -91,7 +95,8 @@ function tick(now){
     document.documentElement.dataset.rawPeak=peak.toFixed(3);document.documentElement.dataset.drive=sBass.toFixed(3);
     composer.render();frameCount++;document.documentElement.dataset.frames=String(frameCount);
   }else{sBass=0;sEnergy=0;peakRef=.06;meanRef=.03;lowRef=.03;visualRef=.001;lastTick=0}
-  requestAnimationFrame(tick)
+  frameRequest=requestAnimationFrame(tick)
 }
-canvas.style.display='none';requestAnimationFrame(tick);
+canvas.style.display='none';if(!displaySleeping())frameRequest=requestAnimationFrame(tick);
+document.addEventListener('station-display-power',()=>{if(displaySleeping()){cancelAnimationFrame(frameRequest);frameRequest=0;stopFeatures()}else{if(!preview&&!stream&&!polling)connectFeatures();if(!frameRequest)frameRequest=requestAnimationFrame(tick)}});
 

@@ -11,7 +11,7 @@ export function decodeRun(run,message){
 }
 // The local worker runs an ordinary durable local job ID, with automation
 // provenance and no phone receipt, simulated chat or external agent dispatch.
-export function createLocalAutomationRunner({api,open,owns,device,targetActivity,findJob,createJob,clock=Date.now}){
+export function createLocalAutomationRunner({api,open,owns,device,targetActivity,findJob,createJob,clock=Date.now,isSuspended=()=>false}){
  let busy=false
  async function pump(){
   if(busy)return
@@ -28,18 +28,21 @@ export function createLocalAutomationRunner({api,open,owns,device,targetActivity
      else await report(run,'dispatching','queued') // no job reserved; safe, same durable run ID
     }else if(job&&terminal[job.status]&&run.state!=='uncertain')await report(run,run.state,terminal[job.status],job.status==='failed'&&job.piFailure?automationFailureSummary(job.piFailure):undefined)
    }
+   if(isSuspended())return
    const targets=await targetActivity()
    if(!owns(owner))return
    const response=await api('automation-claim',{targets})
    const run=response.run
    if(!run)return
    if(run.owner!==owner||!owns(owner))return
+   if(isSuspended()){await report(run,'dispatching','discarded','System hibernation');return}
    let payload
    try{payload=decodeRun(run,await open(JSON.parse(run.envelope)))}catch{await report(run,'dispatching','failed','Invalid encrypted automation definition');return}
    // Recheck real target status after the hub claim. No double reservation or
    // dispatch on pairing change, expired queue or stale UI state.
    const latest=await targetActivity()
    if(!owns(owner))return
+   if(isSuspended()){await report(run,'dispatching','discarded','System hibernation');return}
    if(run.busy_policy==='queue'&&clock()-run.due>=run.queue_expiry_ms){await report(run,'dispatching','expired');return}
    if(latest[run.agent]!=='idle'){
     const state=latest[run.agent]==='busy'&&run.busy_policy==='discard'?'discarded':'queued'

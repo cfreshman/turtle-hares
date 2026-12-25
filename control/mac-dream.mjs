@@ -153,15 +153,15 @@ export async function composeDream(plan,audio,art){
  return {attachment,note}
 }
 
-export function dreaming(mobile,{call=fleet,draw=render,compose=composeDream,clock=Date.now,choose=chooseCreation,backup=standby}={}){
- const cancel=new AbortController()
+export function dreaming(mobile,{call=fleet,draw=render,compose=composeDream,clock=Date.now,choose=chooseCreation,backup=standby,isSuspended=()=>false}={}){
+ let cancel=new AbortController()
  const store=mobile.dreams
  let timer,working=false,stopped=false
  async function step(){
    const device=mobile.currentDevice()
    if(!device||!store.enabled(device))return
    const state=await store.load(device)
-   if(!state)return
+   if(!state||state.hibernateHold)return
    // A draft from the old supervised run must never publish as an autonomous one.
    if(state.preview){
      if(state.pending?.staged)store.clear(device,state.pending.job)
@@ -173,7 +173,7 @@ export function dreaming(mobile,{call=fleet,draw=render,compose=composeDream,clo
      await store.save(device,state)
    }
    if(clock()<state.next&&(state.pending||state.next-clock()<=minute))return
-   const check=()=>{if(stopped||!mobile.owns(device)||!store.enabled(device))throw Error('Inactive pairing.')}
+   const check=()=>{if(stopped||isSuspended()||!mobile.owns(device)||!store.enabled(device))throw Error('Inactive pairing.')}
    const save=async(phase,delay=0)=>{
      check()
      state.phase=phase
@@ -418,12 +418,50 @@ export function dreaming(mobile,{call=fleet,draw=render,compose=composeDream,clo
    }
  }
  async function tick(){
-   if(stopped||working)return
+   if(stopped||working||isSuspended())return
    working=true
    try{await step()}finally{working=false}
  }
  return {
-   tick,
+   tick,busy:()=>working,
+   async pauseForHibernate({version,stillCurrent}){
+     cancel.abort();
+     if(working||!stillCurrent())return {state:'draining'}
+     const device=mobile.currentDevice();
+     if(!device||!store.enabled(device))return {state:'hibernated'}
+     const state=await store.load(device);
+     if(!stillCurrent())return {state:'pending'}
+     if(!state?.pending)return {state:'hibernated'}
+     // Keep the sealed pending checkpoint and all existing draft attachments.
+     // It must not silently resume after wake.
+     if(!state.hibernateHold){state.hibernateHold={version,at:clock()};state.phase='Held for hibernation';await store.save(device,state)}
+     if(!stillCurrent())return {state:'pending'}
+     const p=state.pending
+     if(!p.order||p.order===p.pcOrder)return {state:'hibernated',detail:'Interrupted draft held for review.'}
+     const image=!!p.plan&&!p.artOrder
+     const status=()=>image?draw('status',{id:p.order}):call('computer_result',{id:p.order})
+     try{
+       let observed=await status()
+       if(!stillCurrent())return {state:'pending'}
+       if(active.has(observed.status)){
+         if(observed.status!=='stopping'){
+           if(image)await draw('stop',{id:p.order})
+           else await call('cancel_computer_task',{id:p.order})
+         }
+         if(!stillCurrent())return {state:'pending'}
+         observed=await status()
+       }
+       return active.has(observed.status)?{state:'draining',detail:'Waiting for exact Dreamer assignment to stop.'}:['answered','cancelled','expired','failed','rejected','completed'].includes(observed.status)?{state:'hibernated',detail:'Interrupted draft held for review.'}:{state:'pending',detail:'Dreamer assignment terminal status not confirmed.'}
+     }catch{return {state:'offline',detail:'Dreamer assignment could not be verified.'}}
+   },
+   async resumeFromHibernate({stillCurrent}){
+     if(!stillCurrent())return {state:'pending'}
+     if(cancel.signal.aborted)cancel=new AbortController()
+     const device=mobile.currentDevice()
+     if(!device||!store.enabled(device))return {state:'active'}
+     const state=await store.load(device)
+     return state?.hibernateHold?{state:'unsupported',detail:'Interrupted Dreamer draft retained; not replayed.'}:{state:'active'}
+   },
    start(){
      if(timer)return
      const pulse=()=>void tick().catch(()=>console.warn('Dreaming deferred until the local checkpoint is available.'))

@@ -29,6 +29,7 @@ import {addressLabel,searchAgentRoster} from './control/agent-directory.mjs'
 import {DatabaseSync} from 'node:sqlite';
 import {randomUUID,createHash} from 'node:crypto';
 import {resolveAutomationContext} from './control/automation-context.mjs';
+import ownerCliTools from './control/owner-cli.cjs';
 import {join} from 'node:path';
 import {setTimeout as delay} from 'node:timers/promises';
 import {createProjects} from './project-store.mjs';
@@ -67,7 +68,7 @@ export function phoneContext(prior,current){
   return [...rows.values()].filter(m=>kept.has(m.id)).map(m=>kept.get(m.id))
 }
 
-export function createBridge({execute,models,root,notify=alertPhone,mobile,makeDesk,onWork=()=>{},inspect,conversationCompactionStatus=()=>null}){
+export function createBridge({execute,models,root,notify=alertPhone,mobile,makeDesk,onWork=()=>{},inspect,conversationCompactionStatus=()=>null,hibernateBlocked=()=>false,hibernateAdmission=()=>hibernateBlocked()?"hibernating":"active"}){
   // Host-local opt-in only; tool arguments cannot select or change this policy.
   const standingTalk=process.env.TH_STANDING_TALK==='1';
   const db=new DatabaseSync(join(root,'coordination.sqlite'));
@@ -107,6 +108,7 @@ export function createBridge({execute,models,root,notify=alertPhone,mobile,makeD
     if(job.workflow!=='dictionary'&&(job.type==='local'||job.type==='controller'))changedOnBoard?.(job)
   }
   function submit(args,id,op){
+      if(hibernateBlocked())throw Error("System hibernating. Wake it in Settings before starting work.");
       if(args.onlyIfIdle===true&&(running||!execute.ready()||pending.get('queued')))return {status:'busy'};
       if(args.sourceRequest){
         const source=read(args.sourceRequest);
@@ -206,7 +208,7 @@ export function createBridge({execute,models,root,notify=alertPhone,mobile,makeD
       destination:runtime?'runtime/'+key.slice(4):key}
   }
   const desk=makeDesk?.({db,read,write,mobile,models,core:recall.core,continuity,onReconnect:restoreLocalPhone,
-    queueRecipient,localHistory:sessions.context,runRecipient:id=>agentQueue.run(id)});
+    queueRecipient,localHistory:sessions.context,hibernateBlocked,runRecipient:id=>{if(!hibernateBlocked())return agentQueue.run(id)}});
   // A native worker may run in a packaged shell without loopback access.
   const peers=peerQuestions({db,desk,mobile,models,read,execute})
   // Only the desktop connector can return an answer from the assigned turn.
@@ -239,12 +241,12 @@ export function createBridge({execute,models,root,notify=alertPhone,mobile,makeD
     }finally{checkingReplies=false}
   }
   if(desk?.nativeAnswer)setInterval(()=>{void collectNative().catch(()=>{})},8500).unref()
-  continuity.recover();
+  if(!hibernateBlocked())continuity.recover();
   // Only a verified phone reconnect or new authenticated message can restore
   // phone-bound work. Do not cancel it because pairing is still booting.
   let restoredDevice;
   function restoreLocalPhone(device){
-    if(!mobile?.owns(device)||restoredDevice===device)return;
+    if(hibernateBlocked()||!mobile?.owns(device)||restoredDevice===device)return;
     restoredDevice=device;
     const {resumed,held}=continuity.recover({phone:true});
     for(const id of [...resumed,...held]){
@@ -257,7 +259,7 @@ export function createBridge({execute,models,root,notify=alertPhone,mobile,makeD
   }
   const agentQueue=mobile?agentMessages({db,read,write,mobile}):null
   function paired(device){
-    if(restoredDevice===device||!mobile?.owns(device))return;
+    if(hibernateBlocked()||restoredDevice===device||!mobile?.owns(device))return;
     restoreLocalPhone(device);
     agentQueue?.resume(device)
     if(desk)void desk.restore().catch(()=>{});
@@ -267,6 +269,11 @@ export function createBridge({execute,models,root,notify=alertPhone,mobile,makeD
     paired(device);
     const key=m.id;
     if(db.prepare('SELECT 1 FROM phone_receipts WHERE device=? AND message=?').get(device,key))return;
+    if(hibernateAdmission()==="checking")throw Error("Waiting for verified system mode.");
+    if(hibernateBlocked()){
+      await mobile.send({author:'system',body:'System hibernating. Wake it in Settings, then resend if needed.',reply:key},'hibernate.'+key,device)
+      db.prepare('INSERT OR IGNORE INTO phone_receipts VALUES(?,?,?)').run(device,key,'status');return
+    }
     const query=m.body.slice(0,20000)
     const destination=m.to==='agent'&&typeof m.agentKey==='string'?m.agentKey:null
     const piAgent=destination?.startsWith('pi/')?await mobile.piAgent(destination).catch(()=>null):null
@@ -329,12 +336,12 @@ export function createBridge({execute,models,root,notify=alertPhone,mobile,makeD
       db.prepare('INSERT INTO phone_receipts VALUES(?,?,?)').run(device,key,id);
       db.exec('COMMIT');
       void mobile.activity('Received on your PC',key,'received','PC').catch(()=>{});
-      if(piAgent)setImmediate(()=>{void mobile.runPi(id).catch(()=>{})})
-      if(remote)setImmediate(()=>{void agentQueue.run(id).catch(()=>{})})
-      if(wake)setImmediate(()=>{void (desk.intake?desk.intake(id):desk.wake()).catch(()=>{})});
+      if(piAgent)setImmediate(()=>{if(!hibernateBlocked())void mobile.runPi(id).catch(()=>{})})
+      if(remote)setImmediate(()=>{if(!hibernateBlocked())void agentQueue.run(id).catch(()=>{})})
+      if(wake)setImmediate(()=>{if(!hibernateBlocked())void (desk.intake?desk.intake(id):desk.wake()).catch(()=>{})});
     }catch(e){db.exec('ROLLBACK');throw e}
   },paired,async(device,message,author,selected)=>{
-    if(!desk?.pool||!mobile.owns(device)||!selected())return
+    if(hibernateBlocked()||!desk?.pool||!mobile.owns(device)||!selected())return
     const ref=db.prepare('SELECT job FROM phone_receipts WHERE device=? AND message=?').get(device,message)
     if(!ref||ref.job==='status')return
     const job=read(ref.job),owner=job.desktop?.worker
@@ -364,7 +371,7 @@ export function createBridge({execute,models,root,notify=alertPhone,mobile,makeD
   }
   if(mobile){
     const retry=setInterval(()=>{
-      if(mobile.connected()&&mobile.currentDevice)agentQueue?.resume(mobile.currentDevice())
+      if(!hibernateBlocked()&&mobile.connected()&&mobile.currentDevice)agentQueue?.resume(mobile.currentDevice())
       if(mobile.connected())for(const row of db.prepare("SELECT data FROM jobs WHERE json_extract(data,'$.phone.message') IS NOT NULL AND json_extract(data,'$.type')='local' AND json_extract(data,'$.phone.sent') IS NULL AND json_extract(data,'$.status') IN ('completed','failed') LIMIT 5").all())void deliverPhone(JSON.parse(row.data));
     },30000);
     retry.unref();
@@ -385,7 +392,7 @@ export function createBridge({execute,models,root,notify=alertPhone,mobile,makeD
     return {...targets,'local/qwen4':reserved?'busy':running||!execute.ready()?'unknown':'idle'}
   }
   const automationRunner=mobile?.automationApi?createLocalAutomationRunner({
-    api:mobile.automationApi,open:mobile.automationOpen,device:automationDevice,owns:mobile.owns,targetActivity:automationTarget,findJob:automationFind,
+    isSuspended:hibernateBlocked,api:mobile.automationApi,open:mobile.automationOpen,device:automationDevice,owns:mobile.owns,targetActivity:automationTarget,findJob:automationFind,
     createJob:async(run,payload,owner)=>{
       if(automationFind(run.id))return
       if(!mobile.owns(owner))throw Error('Target unavailable.');
@@ -457,7 +464,7 @@ export function createBridge({execute,models,root,notify=alertPhone,mobile,makeD
     write(j);return j;
   }
   async function tick(){
-    if(running||peers.busy)return;
+    if(hibernateBlocked()||running||peers.busy)return;
     let j;
     for(const row of pending.iterate('queued')){
       const candidate=JSON.parse(row.data);
@@ -604,7 +611,9 @@ export function createBridge({execute,models,root,notify=alertPhone,mobile,makeD
   }
   const timer=setInterval(()=>{if(!running&&execute.ready())tick().catch(()=>{running=null})},800);
   timer.unref();
-  return async function handle({op,...args},signal){
+  const handle=async function handle({op,ownerCli,...args},signal){
+    if(hibernateBlocked()&&['submit','trial','resume','retry_pending_worker','handoff_to_worker','ask_peer','peer_question','worker_chat','send_to_computer','dream_install','dream_benchmark','dream_explore','message_model'].includes(op))throw Error('System hibernating. Wake it in Settings before starting work.')
+    const owner=ownerCliTools.ownerCliContext(ownerCli,args,mobile);
     const scheduled=resolveAutomationContext({args,read,mobile})
     if(op==='automation_context'){
       if(!scheduled)throw Error('No current scheduled assignment.');
@@ -659,6 +668,7 @@ export function createBridge({execute,models,root,notify=alertPhone,mobile,makeD
       }
     }
     if(op==='kiosk_artwork_instructions'||op==='kiosk_publish_artwork'){
+      if(owner&&op==='kiosk_artwork_instructions'){const {artworkInstructions}=await import('./KioskArchive/kiosk-artwork-publish.mjs');return {instructions:await artworkInstructions()}}
       const j=read(args.job);
       const active=()=>{
         if(scheduled)return scheduled.ownsJob(args.job);
@@ -678,7 +688,7 @@ export function createBridge({execute,models,root,notify=alertPhone,mobile,makeD
     if(op==='library_101'){
       const caller=args.caller
       const piCaller=scheduled||caller&&db.prepare("SELECT 1 FROM jobs WHERE json_extract(data,'$.desktop.worker.threadId')=? AND json_extract(data,'$.desktop.worker.kind')='pi' AND json_extract(data,'$.status')='needs_controller'").get(caller)
-      if(!caller||!desk?.pool||caller!==desk.pool.primary()&&!desk.pool.profiles().some(p=>p.threadId===caller)&&!piCaller)throw Error('Open your registered agent chat.')
+      if(!owner&&(!caller||!desk?.pool||caller!==desk.pool.primary()&&!desk.pool.profiles().some(p=>p.threadId===caller)&&!piCaller))throw Error('Open your registered agent chat.')
       if(args.action==='navigate'){
         const {navigate101}=await import('./control/navigate101.mjs')
         return navigate101({edition:args.edition,node:args.node,query:args.query})
@@ -687,11 +697,11 @@ export function createBridge({execute,models,root,notify=alertPhone,mobile,makeD
       return library101({...args,op:args.action})
     }
     if(op==='automation_manage'){
-      const actor=scheduled||args.caller&&(args.caller===desk?.pool?.primary()||desk?.pool?.profiles().some(p=>p.threadId===args.caller)||db.prepare("SELECT 1 FROM jobs WHERE json_extract(data,'$.desktop.worker.threadId')=? AND json_extract(data,'$.desktop.worker.kind')='pi' AND json_extract(data,'$.status')='needs_controller'").get(args.caller))
+      const actor=owner||scheduled||args.caller&&(args.caller===desk?.pool?.primary()||desk?.pool?.profiles().some(p=>p.threadId===args.caller)||db.prepare("SELECT 1 FROM jobs WHERE json_extract(data,'$.desktop.worker.threadId')=? AND json_extract(data,'$.desktop.worker.kind')='pi' AND json_extract(data,'$.status')='needs_controller'").get(args.caller))
       if(!actor||!mobile?.currentDevice())throw Error('Use a registered agent conversation.')
       if(!['list','history','save','cancel'].includes(args.action))throw Error('Unknown automation action.')
       if(['save','cancel'].includes(args.action)&&scheduled){if(!scheduled.ownsJob(args.job)||!/\b(?:automation|schedule|recurring|cancel|timer)\b/i.test(scheduled.job.query||''))throw Error('An automation definition change requires explicit owner authorization in the saved run instruction.')}
-      if(['save','cancel'].includes(args.action)&&!scheduled){
+      if(['save','cancel'].includes(args.action)&&!scheduled&&!owner){
         const source=read(args.job)
         if(!desk?.pending(source)||!source.phone?.device||!mobile.owns(source.phone.device)||source.desktopScope)throw Error('Use the current assigned owner request.')
         if(source.desktop.worker)desk.handoffs.workerWrite(source,args.caller)
@@ -718,8 +728,9 @@ export function createBridge({execute,models,root,notify=alertPhone,mobile,makeD
       if(args.command?.op==='notes'||args.command?.op==='table-save'){
         const worker=args.caller&&desk?.pool?.profiles().find(p=>p.threadId===args.caller)
         const pi=args.caller&&db.prepare("SELECT json_extract(data,'$.desktop.worker.actor') actor FROM jobs WHERE json_extract(data,'$.desktop.worker.threadId')=? AND json_extract(data,'$.desktop.worker.kind')='pi' AND json_extract(data,'$.status')='needs_controller' ORDER BY modified DESC LIMIT 1").get(args.caller)
-        args.noteAuthor=scheduled?scheduled.actor+' · automation':pi?.actor||(worker?workerName(worker):args.caller&&args.caller===desk?.pool?.primary()?'Coordinator':'PC')
+        args.noteAuthor=owner?owner.label:scheduled?scheduled.actor+' · automation':pi?.actor||(worker?workerName(worker):args.caller&&args.caller===desk?.pool?.primary()?'Coordinator':'PC')
       }
+      if(owner)args={...args,actor:owner.actor,noteAuthor:owner.label,...(args.command?.op==='track'?{}:{device:owner.device})};
       return workspace({db,read,mobile,continuity},args);
     }
     if(['public_api_research','public_api_image','public_api_analyze'].includes(op)){
@@ -754,6 +765,7 @@ export function createBridge({execute,models,root,notify=alertPhone,mobile,makeD
       })
     }
     if(op==='station_message'){
+      if(owner)return stationMessage(args,{actor:owner.label,active:owner.active})
       const active=()=>{
         const j=read(args.job)
         if(!args.caller||!desk?.pending(j)||!j.phone?.device||!mobile.owns(j.phone.device)||j.desktopScope)throw Error('Use the current assigned Chat request.')
@@ -766,6 +778,10 @@ export function createBridge({execute,models,root,notify=alertPhone,mobile,makeD
       return stationMessage(args,{actor:j.desktop.worker?workerName(j.desktop.worker):'Coordinator',active})
     }
     if(['timer_create','alarm_create','timer_list','timer_cancel','timer_rename','timer_sound','talk'].includes(op)){
+      if(owner){
+        if(op==='talk'&&args.voice==='owner'||op==='timer_sound'&&args.mode==='audio')throw Error('Use the original paired voice/attachment request for this operation.')
+        return timerAction(op,args,{connected:owner.active,ownerOperator:true,signal,projectTalk})
+      }
       const active=()=>{
         const j=read(args.job)
         if(!args.caller||!desk?.pending(j)||!j.phone?.device||!mobile.owns(j.phone.device)||j.desktopScope)throw Error('Use the current assigned Chat request.')
@@ -780,33 +796,39 @@ export function createBridge({execute,models,root,notify=alertPhone,mobile,makeD
           renderSpeech:spec=>mobile.run('phone_talk_render',{...spec,job:j.id,request:j.phone.message,active})})
     }
     if(op==='lights_status'||op==='lights_set'||op==='lights_spectrum'){
-      const j=read(args.job)
-      if(!args.caller||!desk?.pending(j)||!j.phone?.device||!mobile.owns(j.phone.device)||j.desktopScope)throw Error('Use the current assigned Chat request.')
-      if(j.desktop.worker)desk.handoffs.workerWrite(j,args.caller)
-      else if(j.desktop.threadId!==args.caller)throw Error('Use the assigned coordinator chat.')
+      if(!owner){
+        const j=read(args.job)
+        if(!args.caller||!desk?.pending(j)||!j.phone?.device||!mobile.owns(j.phone.device)||j.desktopScope)throw Error('Use the current assigned Chat request.')
+        if(j.desktop.worker)desk.handoffs.workerWrite(j,args.caller)
+        else if(j.desktop.threadId!==args.caller)throw Error('Use the assigned coordinator chat.')
+      }else if(!owner.active())throw Error('Pairing changed.')
       const {rainLights,rainSpectrum}=await import('./control/rain-lights.mjs')
       if(op==='lights_spectrum')return rainSpectrum(args.action,args.seconds)
       return rainLights(op==='lights_set'?args.brightness:null)
     }
     if(isMusicTool(op)){
-      const active=()=>{const j=read(args.job);if(!args.caller||!desk?.pending(j)||!j.phone?.device||!mobile.owns(j.phone.device)||j.desktopScope)return false;if(j.desktop.worker)desk.handoffs.workerWrite(j,args.caller);else if(j.desktop.threadId!==args.caller)return false;return true}
+      const active=owner?owner.active:()=>{const j=read(args.job);if(!args.caller||!desk?.pending(j)||!j.phone?.device||!mobile.owns(j.phone.device)||j.desktopScope)return false;if(j.desktop.worker)desk.handoffs.workerWrite(j,args.caller);else if(j.desktop.threadId!==args.caller)return false;return true}
       if(!active())throw Error('Use the current assigned Chat request.')
       const {job,caller,op:_,...input}=args
       return musicAction(op,input,agentMusicControl,{active})
     }
     if(op==='spotify_now_playing'){
-      const j=read(args.job)
-      if(!args.caller||!desk?.pending(j)||!j.phone?.device||!mobile.owns(j.phone.device)||j.desktopScope)throw Error('Use the current assigned Chat request.')
-      if(j.desktop.worker)desk.handoffs.workerWrite(j,args.caller)
-      else if(j.desktop.threadId!==args.caller)throw Error('Use the assigned coordinator chat.')
+      if(!owner){
+        const j=read(args.job)
+        if(!args.caller||!desk?.pending(j)||!j.phone?.device||!mobile.owns(j.phone.device)||j.desktopScope)throw Error('Use the current assigned Chat request.')
+        if(j.desktop.worker)desk.handoffs.workerWrite(j,args.caller)
+        else if(j.desktop.threadId!==args.caller)throw Error('Use the assigned coordinator chat.')
+      }else if(!owner.active())throw Error('Pairing changed.')
       const {rainNowPlaying}=await import('./control/rain-now-playing.mjs')
       return rainNowPlaying()
     }
     if(op==='spotify_status'||op==='spotify_control'){
-      const j=read(args.job)
-      if(!args.caller||!desk?.pending(j)||!j.phone?.device||!mobile.owns(j.phone.device)||j.desktopScope)throw Error('Use the current assigned Chat request.')
-      if(j.desktop.worker)desk.handoffs.workerWrite(j,args.caller)
-      else if(j.desktop.threadId!==args.caller)throw Error('Use the assigned coordinator chat.')
+      if(!owner){
+        const j=read(args.job)
+        if(!args.caller||!desk?.pending(j)||!j.phone?.device||!mobile.owns(j.phone.device)||j.desktopScope)throw Error('Use the current assigned Chat request.')
+        if(j.desktop.worker)desk.handoffs.workerWrite(j,args.caller)
+        else if(j.desktop.threadId!==args.caller)throw Error('Use the assigned coordinator chat.')
+      }else if(!owner.active())throw Error('Pairing changed.')
       const {rainSpeaker}=await import('./control/rain-speaker.mjs')
       return rainSpeaker(op==='spotify_control'?{volume:args.volume,muted:args.muted}:null)
     }
@@ -814,6 +836,7 @@ export function createBridge({execute,models,root,notify=alertPhone,mobile,makeD
     if(op==='work_status')return continuity.snapshotAsync({limit:args.compact?8:100,includeFacts:args.includeFacts!==false});
     if(op==='recall_chat'){
       const current=()=>{
+        if(owner){if(!owner.active()||!mobile.recall)throw Error('Paired recall unavailable.');return true}
         const j=read(args.job)
         if(!args.caller||!desk?.pending(j)||!mobile.owns(j.phone.device)||j.desktopScope||!mobile.recall)throw Error('Use a current assigned Chat request.')
         if(j.desktop.worker)desk.handoffs.workerWrite(j,args.caller)
@@ -841,20 +864,30 @@ export function createBridge({execute,models,root,notify=alertPhone,mobile,makeD
       return desk.appTool(args.server,args.name,args.args||{})
     }
     if(op==='agent_aliases'){
-      const job=read(args.id)
-      if(!desk?.pending(job)||!mobile.owns(job.phone.device)||!args.caller)throw Error('Use the active request that authorizes these names.')
-      if(job.desktop?.worker)desk.handoffs.workerWrite(job,args.caller)
-      else if(job.desktop?.threadId!==args.caller)throw Error('Use the assigned desktop conversation.')
+      const job=owner?null:read(args.id)
+      if(!owner){
+        if(!desk?.pending(job)||!mobile.owns(job.phone.device)||!args.caller)throw Error('Use the active request that authorizes these names.')
+        if(job.desktop?.worker)desk.handoffs.workerWrite(job,args.caller)
+        else if(job.desktop?.threadId!==args.caller)throw Error('Use the assigned desktop conversation.')
+      }
       if(!Array.isArray(args.aliases)||args.aliases.length>20||args.aliases.some(a=>typeof a!=='string'||a.trim().length>48||!/^\p{L}[\p{L}\p{N} .’'-]*$/u.test(a.trim())))throw Error('Use short names made of letters, numbers, spaces or punctuation.')
       const aliases=[...new Map(args.aliases.map(a=>[addressLabel(a),a.trim()])).values()]
-      const roster=await desk.handler.directory(job.phone.device)
+      const roster=await desk.handler.directory(owner?.device||job.phone.device)
       if(!roster.some(row=>row.key===args.agent&&!row.row.readOnly))throw Error('That agent is not addressable.')
       if(aliases.some(a=>roster.some(row=>row.key!==args.agent&&row.aliases.includes(addressLabel(a)))))throw Error('Another agent already uses that name.')
-      if(!desk.pending(read(job.id)))throw Error('The request ended.')
+      if(owner?!owner.active():!desk.pending(read(job.id)))throw Error('The request ended.')
       await mobile.editProfile(args.agent,{aliases})
       return {agent:args.agent,aliases}
     }
     if(op==='agent_appearance'){
+      if(owner){
+        if(typeof args.agent!=='string'||args.localChoice)throw Error('Choose an exact agent profile key; a local-choice receipt requires its actual assignment.')
+        const roster=await desk.handler.directory(owner.device)
+        if(!roster.some(r=>r.key===args.agent&&!r.row.readOnly)&&!models().some(m=>'local/'+m.id===args.agent))throw Error('That agent profile does not exist.')
+        if(!owner.active())throw Error('Pairing changed.')
+        const {agent,...appearance}=args
+        return mobile.editProfile(agent,appearance)
+      }
       const worker=desk.pool.profiles().find(p=>p.threadId===args.caller)
       const piCaller=scheduled||args.caller&&db.prepare("SELECT 1 FROM jobs WHERE json_extract(data,'$.desktop.worker.threadId')=? AND json_extract(data,'$.desktop.worker.kind')='pi' AND json_extract(data,'$.status')='needs_controller'").get(args.caller)
       const actor=piCaller?'pi/'+args.caller:(args.caller===desk.pool.primary()?'coordinator':worker?profileKey(worker):null)
@@ -877,7 +910,7 @@ export function createBridge({execute,models,root,notify=alertPhone,mobile,makeD
       // only read the current owner-paired roster and completed styles.
       const worker=desk?.pool.profiles().find(p=>p.threadId===args.caller)
       const piCaller=scheduled||args.caller&&db.prepare("SELECT 1 FROM jobs WHERE json_extract(data,'$.desktop.worker.threadId')=? AND json_extract(data,'$.desktop.worker.kind')='pi' AND json_extract(data,'$.status')='needs_controller'").get(args.caller)
-      if(!args.caller||!(piCaller||args.caller===desk?.pool.primary()||worker))throw Error('Use the registered native agent conversation.')
+      if(!owner&&(!args.caller||!(piCaller||args.caller===desk?.pool.primary()||worker)))throw Error('Use the registered native agent conversation.')
       const device=mobile.currentDevice()
       if(!device||!mobile.owns(device))throw Error('No paired phone.')
       const roster=await agentRoster({db,device,models,pool:desk.pool,dreams:mobile.dreams,aliases:mobile.agentAliases,piAgents:mobile.piRows,nativeStatus:desk.turns?.nativeStatus,inventory:async()=>(await import('./control/fleet.mjs')).fleet('computers')})
@@ -1063,6 +1096,7 @@ export function createBridge({execute,models,root,notify=alertPhone,mobile,makeD
           if(isLunaLight(sender)||isSolLight(sender)||secondAstra(sender))args.agentLabel=workerName(sender)
         }
       }
+      if(owner&&['phone_send','phone_send_image'].includes(op))args={...args,model:'system',agentLabel:owner.label,agentKey:undefined,expectedDevice:owner.device};
       return mobile.run(op,args);
     }
     if(mobile&&op==='controller_reply'){
@@ -1257,6 +1291,41 @@ export function createBridge({execute,models,root,notify=alertPhone,mobile,makeD
     }
     throw Error('Unknown operation.');
   };
+  handle.hibernateDrain=async({stillCurrent})=>{
+    if(!stillCurrent())return {busy:true}
+    // Pause previously queued local work explicitly; never auto-resume. An
+    // automation queued before hibernate is terminal, not a manual checkpoint.
+    for(const row of pending.all('queued')){
+      if(!stillCurrent())return {busy:true}
+      const j=JSON.parse(row.data);if(j.type!=='local')continue
+      if(j.automation){j.status='cancelled';j.stage='System hibernating'}
+      else{j.persistence={...j.persistence,paused:true,pauseSource:'user'};j.status='paused';j.stage='Paused for system hibernation'}
+      write(j)
+    }
+    if(running){const j=running.j;j.persistence={...j.persistence,paused:true,pauseSource:'user'};if(j.automation)running.cancelled=true;write(j,false);running.ctrl.abort()}
+    // Only undispatched phone work can be closed here. In-flight remote/native
+    // work remains visible until its verified stop or terminal receipt.
+    for(const row of db.prepare("SELECT data FROM jobs WHERE json_extract(data,'$.status') IN ('agent_pending','waiting_for_wake') OR (json_extract(data,'$.status')='needs_controller' AND json_extract(data,'$.desktop.state')='connecting' AND json_extract(data,'$.desktop.openedAt') IS NULL) OR (json_extract(data,'$.status')='needs_controller' AND json_extract(data,'$.desktop.apiAgent')=1 AND json_extract(data,'$.desktop.worker.state')='acknowledged')").all()){
+      if(!stillCurrent())return {busy:true}
+      const j=JSON.parse(row.data)
+      // Pi acknowledged work can already be running; its exact stop-token
+      // lifecycle owns it. Never infer a finished task from a queue row.
+      if(j.desktop?.apiAgent)continue
+      j.status='cancelled';j.stage='System hibernating before dispatch';write(j)
+      db.prepare("UPDATE cloud_tickets SET phase='cancelled' WHERE job=?").run(j.id)
+    }
+    return {busy:!!running||!!peers.busy,localWorkerCount:running?1:0,peerBusy:!!peers.busy}
+  }
+  handle.hibernateCloseIdlePi=({stillCurrent})=>{
+    if(!stillCurrent())return
+    for(const row of db.prepare("SELECT data FROM jobs WHERE json_extract(data,'$.status')='needs_controller' AND json_extract(data,'$.desktop.apiAgent')=1 AND json_extract(data,'$.phone.sent') IS NULL").all()){
+      if(!stillCurrent())return
+      const j=JSON.parse(row.data);j.status='cancelled';j.stage='Pi stopped for system hibernation';write(j)
+      db.prepare("UPDATE cloud_tickets SET phase='cancelled' WHERE job=?").run(j.id)
+    }
+  }
+  handle.recoverInitial=()=>{if(!hibernateBlocked()){continuity.recover();const device=mobile?.currentDevice?.();if(device)paired(device)}}
+  return handle
 }
 
 

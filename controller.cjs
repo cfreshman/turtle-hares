@@ -5,6 +5,7 @@ const {join,resolve,relative,dirname,sep,isAbsolute}=require('node:path');
 const {readFileSync,writeFileSync,lstatSync,realpathSync}=require('node:fs');
 const {createHash}=require('node:crypto');
 const use=require('./control/bridge-deps.cjs');
+const {cliEnvironment}=require('./control/owner-cli.cjs');
 const {Client}=use('@modelcontextprotocol/sdk/client/index.js');
 const {StdioClientTransport}=use('@modelcontextprotocol/sdk/client/stdio.js');
 const digest=s=>createHash('sha256').update(s).digest('hex');
@@ -16,6 +17,7 @@ const help=[
  'help NAME                                     exact input schema',
  'work_status                                   current tasks, checkpoints, holds and Git state',
  'NAME [JSON | - | @file.json]                 invoke an MCP tool',
+ 'owner NAME [JSON | - | @file.json]           explicit paired local owner context; same MCP tool names',
  'import @manifest.json                        explicit files only, no directory traversal',
  'delegate JSON | - | @file.json               scoped phone request, file snapshot, local worker and compact receipt',
  'wait TASK_ID [seconds]                       wait locally for a decision or result',
@@ -25,9 +27,9 @@ const help=[
  'qr output.png                                one-use phone pairing QR, expires in ten minutes',
  'export TASK_ID [output.patch] [revision]      verified unified diff, refuses to overwrite'
 ];
-async function withController(fn){
+async function withController(fn,{owner=false}={}){
   const c=new Client({name:'turtle-hares-controller',version:'2.0.0'});
-  const transport=new StdioClientTransport({command:process.execPath,args:[join(__dirname,'mcp.cjs')],env:{...process.env}});
+  const transport=new StdioClientTransport({command:process.execPath,args:[join(__dirname,'mcp.cjs')],env:cliEnvironment(process.env,owner)});
   await c.connect(transport);
   const call=async(name,args={})=>{
     const result=await c.callTool({name,arguments:args},undefined,{timeout:name==='voice_layer'?1800000:300000});
@@ -137,7 +139,8 @@ async function exportPatch(call,id,file,revision){
   process.stdout.write(text);
 }
 async function main(){
-  const [op,arg,more,extra]=process.argv.slice(2);
+  const owner=process.argv[2]==='owner';
+  const [op,arg,more,extra]=process.argv.slice(owner?3:2);
   if(!op||op==='help'&&!arg){console.log(help.join('\n'));return}
   if(op==='help'&&arg==='delegate')return out({
     description:'Run one scoped worker job from an active paired request. Only listed files enter the candidate. Use standard input, JSON or @file.json.',
@@ -201,7 +204,7 @@ async function main(){
       return;
     }
     out(await call(op,body(arg)));
-  });
+  },{owner});
 }
 module.exports={withController,importFiles,waitForTask,listen,exportPatch};
 if(require.main===module)main().catch(e=>{console.error(JSON.stringify({error:e.message.slice(0,1200)}));process.exitCode=1});

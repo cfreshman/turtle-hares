@@ -36,7 +36,7 @@ export function localReview(query,roster=[]){
     /\b(?:local|downloaded|cloned) (?:code(?:base)?|repo(?:s|sitory|sitories)?)\b/i.test(query)
 }
 
-export function createDesk({db,read,write,mobile,models,core=()=>[],continuity,onReconnect,route,enqueue=desktopQueue(),handlerEnabled=false,assess,localContext,inventory,queueRecipient,localHistory=()=>[],runRecipient,connectWindowMs=180000,routeSpeaker=jarvisRouteSpeaker(),quickMedia}){
+export function createDesk({db,read,write,mobile,models,core=()=>[],continuity,onReconnect,route,enqueue=desktopQueue(),handlerEnabled=false,assess,localContext,inventory,queueRecipient,localHistory=()=>[],runRecipient,connectWindowMs=180000,routeSpeaker=jarvisRouteSpeaker(),quickMedia,hibernateBlocked=()=>false}){
   const speakRoute=routeSpeaker
   const quickRain=createRainStream()
   const mediaCommand=quickMedia||((action,value)=>rainNowPlaying(action,value,{stream:quickRain}))
@@ -100,6 +100,7 @@ export function createDesk({db,read,write,mobile,models,core=()=>[],continuity,o
     }
   }
   async function quickReply(j,t,command,log){
+    if(hibernateBlocked())return hibernateCancel(j,log)
     if(!matches(j,t)||!validQuick(command))return cancel(j,log)
     // Commit the exact owner request before a physical control; an uncertain
     // Next/Previous must never run a second time after a restart.
@@ -113,7 +114,7 @@ export function createDesk({db,read,write,mobile,models,core=()=>[],continuity,o
   }
   async function quickThenAgent(j,t,choice,log){
     const command=choice.quickMedia,remainder=choice.quickRemainder
-    if(!matches(j,t)||!validQuick(command)||typeof remainder!=='string'||!remainder.trim())return false
+    if(hibernateBlocked()||!matches(j,t)||!validQuick(command)||typeof remainder!=='string'||!remainder.trim())return false
     j.quickMedia={...command,state:'applying',startedAt:Date.now(),remainder};j.status='running';j.stage='Applying media control';save(j,log)
     const result=await executeQuickMedia(command,mediaCommand)
     j.quickMedia.state='forwarding';j.quickMedia.result=result.body
@@ -145,6 +146,7 @@ export function createDesk({db,read,write,mobile,models,core=()=>[],continuity,o
     if(recipient)void mobile.activity(recipient.name,j.phone.message,'recipient',recipient.name,Date.now(),true,recipient.key,undefined,status).catch(()=>{})
   }
   async function routeMultiple(j,t,targets,log){
+    if(hibernateBlocked())return hibernateCancel(j,log)
     j.type='controller';j.status='needs_controller';j.stage='Multiple ×'+targets.length
     j.desktop={state:'delivered',actor:'Multiple'}
     j.recipients=[]
@@ -154,6 +156,7 @@ export function createDesk({db,read,write,mobile,models,core=()=>[],continuity,o
     for(const target of targets){
       const recipient={key:target.key,name:target.row.name,status:'pending',stage:'queue'}
       j.recipients.push(recipient)
+      if(hibernateBlocked()){recipient.status='failed';recipient.error='System hibernating before delivery';write(j);continue}
       try{
         let child
         if(target.kind==='coordinator'){
@@ -176,7 +179,7 @@ export function createDesk({db,read,write,mobile,models,core=()=>[],continuity,o
           write(child)
           recipient.job=id;write(j)
           recipient.stage='handoff'
-          const result=await handoffs.resume(id,target.worker,()=>matches(read(id),t),'Multiple recipients on '+j.id)
+          const result=await handoffs.resume(id,target.worker,()=>!hibernateBlocked()&&matches(read(id),t),'Multiple recipients on '+j.id)
           recipient.status='delivered';recipient.actor=result.actor;committed.push(result.actor)
         }else{
           if(!queueRecipient)throw Error('Recipient unavailable.')
@@ -241,6 +244,12 @@ export function createDesk({db,read,write,mobile,models,core=()=>[],continuity,o
     if(j.desktop.worker)void mobile.activity('Withdrawn',j.phone.message,'withdrawn',j.desktop.worker.actor).catch(()=>{})
     void mobile.activity('',j.phone.message,'idle').catch(()=>{})
   }
+  function hibernateCancel(j,log){
+    const latest=read(j.id);if(latest.phone?.sent||latest.answer||['delivered','steered','unconfirmed'].includes(latest.desktop?.state))return {id:j.id,decision:'hibernating',launched:false}
+    j.status='cancelled';j.stage=j.quickMedia?.result?'Media result saved; remaining request held for hibernation.':'System hibernating before dispatch.'
+    if(j.desktop)j.desktop.state='cancelled';save(j,log)
+    return {id:j.id,decision:'hibernating',launched:false}
+  }
   function cancel(j,log){
     j.status='cancelled';j.stage='Request no longer matches the paired phone.'
     if(j.desktop)j.desktop.state='cancelled'
@@ -266,6 +275,7 @@ export function createDesk({db,read,write,mobile,models,core=()=>[],continuity,o
     for(const row of rows)void Promise.resolve(connectAgain(row.job)).catch(()=>{})
   }
   async function sendToDesktop(j,t,log,submit=enqueue){
+    if(hibernateBlocked())return {id:j.id,decision:"hibernating",launched:false};
     if(!matches(j,t))return cancel(j,log)
     const retryable=handlerEnabled&&submit===enqueue&&enqueue.hasPreflight
     const deadline=j.desktop?.connectUntil??Date.now()+connectWindowMs
@@ -278,7 +288,7 @@ export function createDesk({db,read,write,mobile,models,core=()=>[],continuity,o
     // routing, never delivered; connector preflight can lag or fail later.
     if(tries===1&&!j.routeParent&&Number.isSafeInteger(j.phone?.jarvisAt))announceRoute(j,t,knownCoordinator(t))
     let receipt,attempted=false,failure='connection'
-    const eligible=()=>retryable?isConnecting(read(j.id),t)&&Date.now()<deadline:pending(read(j.id))
+    const eligible=()=>!hibernateBlocked()&&(retryable?isConnecting(read(j.id),t)&&Date.now()<deadline:pending(read(j.id)))
     const begin=()=>{
       if(attempted||!eligible())throw Error('Request no longer eligible.')
       attempted=true
@@ -330,7 +340,7 @@ export function createDesk({db,read,write,mobile,models,core=()=>[],continuity,o
   // A genuine classifier timeout holds only the original paired request.
   // Persist the retry marker before scheduling, never resend a dispatched job.
   const jevTimers=new Map()
-  const retryDelayMs=60000
+  const retryDelayMs=1500
   const retryCurrent=(j,t,phase)=>{try{const latest=read(j.id);return latest.status==='waiting_for_wake'&&!latest.desktop&&!latest.phone?.sent&&latest.query===j.query&&matches(latest,t)&&ticket(j.id)?.phase===phase}catch{return false}}
   function armJevRetry(j,t){
     if(jevTimers.has(j.id)||!retryCurrent(j,t,'ready'))return
@@ -345,16 +355,17 @@ export function createDesk({db,read,write,mobile,models,core=()=>[],continuity,o
     },Math.max(0,due-Date.now()))
     timer.unref?.();jevTimers.set(j.id,timer)
   }
-  function holdJevRetry(j,t){
+  function holdJevRetry(j,t,choice){
     if(!retryCurrent(j,t,'working'))return {id:j.id,decision:'cancelled',launched:false}
-    j.jevRetry={state:'held',retryAt:Date.now()+retryDelayMs}
-    j.stage='Jev timed out; retrying in one minute'
+    j.jevRetry={state:'held',retryAt:Date.now()+retryDelayMs,firstTiming:choice.judgment?.routingTiming}
+    j.stage='Jev timed out; retrying shortly'
     atomic(()=>{change("UPDATE cloud_tickets SET phase='ready' WHERE job=? AND phase='working'",j.id);write(j)})
     armJevRetry(j,t)
     void mobile.activity(j.stage,t.source,'working','PC').catch(()=>{})
     return {id:j.id,decision:'jev-retry-held',launched:false}
   }
   async function check(id){
+    if(hibernateBlocked())return {id,decision:"hibernating",launched:false};
     const t=id?get("SELECT * FROM cloud_tickets WHERE phase='ready' AND job=?",id):get("SELECT c.* FROM cloud_tickets c JOIN jobs j ON j.id=c.job WHERE c.phase='ready' AND COALESCE(json_extract(j.data,'$.jevRetry.retryAt'),0)<=? ORDER BY c.created,c.rowid LIMIT 1",Date.now())
     if(!t)return {idle:true,launched:false}
     const j=read(t.job),log=[]
@@ -388,8 +399,9 @@ export function createDesk({db,read,write,mobile,models,core=()=>[],continuity,o
         choice=pinned.threadId===enqueue.pool.primary()?{reason:'selected',explicit:true}:{reason:'selected',worker:{...pinned,actor:desktopLabel(pinned.model)}}
       }else if(retryInterrupted&&!onlyLocal&&t.target!=='local'){choice={reason:'coordinator',explicit:true,error:'retry interrupted',fallback:'jev-retry-interrupted'}}
       else choice=await handler.decide(j,onlyLocal?'local':t.target).catch(()=>({reason:'default',error:'handler unavailable'}))
+      if(hibernateBlocked())return hibernateCancel(j,log)
       if((retrying||retryInterrupted||choice.error==='timed out')&&!retryCurrent(j,t,'working'))return {id:j.id,decision:'cancelled',launched:false}
-      if(!retrying&&!retryInterrupted&&j.phone.jev===true&&!onlyLocal&&t.target!=='local'&&!j.phone.agentKey&&choice.reason==='default'&&choice.error==='timed out')return holdJevRetry(j,t)
+      if(!retrying&&!retryInterrupted&&j.phone.jev===true&&!onlyLocal&&t.target!=='local'&&!j.phone.agentKey&&choice.reason==='default'&&choice.error==='timed out')return holdJevRetry(j,t,choice)
       if(retrying){
         // Preserve private/out-of-bounds and all existing explicit recipient decisions.
         // A failed retry uses the existing coordinator route, not a new agent or tool.
@@ -410,7 +422,7 @@ export function createDesk({db,read,write,mobile,models,core=()=>[],continuity,o
       if(preferLocal&&choice.target?.key==='local/'+lead.id)j.phone.localSession=choice.target.key
       linkedWork=preferLocal?choice.context:undefined
       j.handled={reason:choice.reason,prior:choice.id,ms:Date.now()-started,actor:choice.target?.row.name||(preferLocal?localAgentName(lead.id,lead.name):choice.worker?.actor),recipient:choice.recipient,agentCount:choice.judgment?.agentCount,
-        contextTurns:choice.judgment?.contextTurns,fallback:choice.fallback,
+        contextTurns:choice.judgment?.contextTurns,fallback:choice.fallback,routingTiming:choice.judgment?.routingTiming,
         recipientVote:choice.judgment?.recipient,recipientIntent:choice.judgment?.recipientIntent,exchangeVote:choice.judgment?.exchange,continuation:choice.judgment?.continuation,
         match:choice.judgment?.reference?choice.judgment.continuation:choice.judgment?.match,
         score:choice.judgment?.reference?choice.judgment.exchange?.p:choice.judgment?.subject?.p,error:choice.error}
@@ -418,7 +430,8 @@ export function createDesk({db,read,write,mobile,models,core=()=>[],continuity,o
       if(j.phone.jev&&t.target!=='local'&&!onlyLocal&&!j.phone.photo&&!choice.local&&!choice.target?.row.localOnly&&mobile.measure)void mobile.measure(j.phone.message,j.query,choice.judgment,j.handled,t.device).catch(()=>{})
       if(choice.quickMedia){
         if(!choice.quickRemainder)return quickReply(j,t,choice.quickMedia,log)
-        if(!await quickThenAgent(j,t,choice,log))return cancel(j,log)
+        if(!await quickThenAgent(j,t,choice,log))return hibernateBlocked()?hibernateCancel(j,log):cancel(j,log)
+        if(hibernateBlocked())return hibernateCancel(j,log)
       }
       if(choice.recipients?.length)return routeMultiple(j,t,choice.recipients,log)
       if(choice.noDispatch){
@@ -461,7 +474,7 @@ export function createDesk({db,read,write,mobile,models,core=()=>[],continuity,o
         if(j.phone.agentKey||choice.recipient)announceRoute(j,t,workerName(choice.worker))
         const note=['jev-recent','quoted-turn','voice-reply'].includes(choice.reason)?'Follow-up to '+choice.id+'. Keep both message IDs and answer the current request. Do not reopen finished work.':choice.id?'Continue the existing request '+choice.id+'. This is a separate follow-up. Preserve both IDs.':'Direct assignment from the paired handler.'
         try{
-          const result=await handoffs.resume(j.id,choice.worker,()=>handler.checkOwner(choice,j),note,actor=>announceRoute(j,t,actor))
+          const result=await handoffs.resume(j.id,choice.worker,()=>!hibernateBlocked()&&handler.checkOwner(choice,j),note,actor=>announceRoute(j,t,actor))
           const latest=read(j.id)
           if(pending(latest)){
             latest.desktop.state='delivered'
@@ -539,6 +552,7 @@ export function createDesk({db,read,write,mobile,models,core=()=>[],continuity,o
       void mobile.activity(j.stage,t.source,'blocked','PC').catch(()=>{})
       return {id:j.id,decision:'failed'}
     }
+    if(hibernateBlocked())return hibernateCancel(j,log)
     if(!matches(j,t))return cancel(j,log)
     const responder=chosen.system?'system':lead.id
     if(recovering&&chosen.wake){
@@ -576,6 +590,7 @@ export function createDesk({db,read,write,mobile,models,core=()=>[],continuity,o
   // Reclaim only pre-dispatch or local inference. The durable 'sending'
   // transition precedes every desktop call, including an uncertain delivery.
   async function restore(){
+    if(hibernateBlocked())return;
     onReconnect?.(mobile.currentDevice?.())
     if(enqueue.turnStatus&&mobile.currentDevice?.()){
       const jobs=db.prepare("SELECT data FROM jobs WHERE json_extract(data,'$.status')='needs_controller' AND json_extract(data,'$.phone.device')=? ORDER BY modified DESC").all(mobile.currentDevice()).map(row=>JSON.parse(row.data))

@@ -13,7 +13,7 @@ const available=async()=>{
   const {stdout}=await promisify(execFile)(join(process.env.SystemRoot,'System32','nvidia-smi.exe'),['--query-gpu=memory.free','--format=csv,noheader,nounits'],{windowsHide:true,timeout:3500})
   return Number(stdout.trim().split('\n')[0])
 }
-let engine,pending,releaseAt,holdUntil=0,epoch=0,last
+let engine,pending,releaseAt,holdUntil=0,epoch=0,last,hibernate=false,hibernatingExit=null
 function timer(){
   clearTimeout(releaseAt);releaseAt=setTimeout(()=>retire(),12*60000);releaseAt.unref()
 }
@@ -58,7 +58,8 @@ function startWorker(model){
     if(s==='ERROR')t.reject(Error('GPU decode failed.'))
     else t.resolve(text.slice(0,20000))
   })
-  const worker={model,ready,get busy(){return !!task},
+  const exited=new Promise(resolve=>{if(child.exitCode!=null)resolve();else child.once("exit",resolve)})
+  const worker={model,ready,exited,get busy(){return !!task},
     kill(){if(!child.killed)child.kill();failure()},
     decode(bytes,progress){
       if(dead||task||bytes.length>19200000||bytes.length<6400||bytes.length%2)throw Error('Speech GPU unavailable.')
@@ -72,6 +73,7 @@ function startWorker(model){
   return worker
 }
 export function warmSpeech(){
+  if(hibernate||hibernatingExit)return Promise.resolve(null)
   if(Date.now()<holdUntil||!existsSync(exe))return Promise.resolve(null)
   timer()
   if(pending)return pending
@@ -90,6 +92,18 @@ export function warmSpeech(){
   })().catch(()=>{if(version===epoch){retire();holdUntil=Date.now()+90000}return null}).finally(()=>pending=null)
   return pending
 }
+// Stronger than transient maintenance parking: keep the fallback GPU
+// engine off until owner-controlled resume, and verify its owned child exit.
+export async function hibernateGpuSpeech(){
+  if(engine?.busy)return {state:'busy'}
+  hibernate=true
+  if(engine&&!hibernatingExit){const worker=engine;hibernatingExit=worker.exited.then(()=>{hibernatingExit=null});retire()}
+  else retire()
+  if(!hibernatingExit)return {state:'unloaded'}
+  const done=await Promise.race([hibernatingExit.then(()=>true),delay(8000,false,{ref:false})])
+  return {state:done?'unloaded':'pending'}
+}
+export function resumeGpuSpeech(){hibernate=false;return {state:hibernatingExit?'pending':'ready'}}
 export async function gpuSpeech(pcm,progress){
   const worker=await Promise.race([warmSpeech(),delay(1500,null,{ref:false})])
   if(!worker||worker!==engine||worker.busy)return null

@@ -3,7 +3,7 @@ import {randomUUID} from 'node:crypto'
 import {DatabaseSync} from 'node:sqlite'
 import {join} from 'node:path'
 import {pathToFileURL} from 'node:url'
-export const RESTART_WRAP_UP='Turtle Hares operator notice: a server restart is being considered. Please finish the current work safely if you can, stop starting new optional work, and checkpoint any remaining work through your existing authorized workflow. Do not terminate a critical or irreversible operation mid-step. If there is a critical reason to keep working, you may continue: send a concise message in the existing paired Chat explaining why and what must finish. This is a cooperative request, not a cancellation, deadline, or authorization for any new action. No restart has been initiated.'
+export const RESTART_WRAP_UP='Turtle Hares operator notice: wrap up now so the system can restart or hibernate. Immediately abandon all noncritical work that can safely be abandoned. Do not start new work or try to finish the entire run. Continue only the minimum necessary steps to avoid damage, data loss, or leaving your changes in an inconsistent state. If a dependent edit or rollback is necessary, complete only that. Stop as soon as it is safe to stop. If you genuinely cannot stop safely yet, send a concise message in the existing paired Chat explaining why and exactly what critical steps must finish. This is a cooperative request, not a forced cancellation or authorization for any new action.'
 const uuid=x=>typeof x==='string'&&/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(x)
 export function createRestartWrapUp({folder,native,pi,unsupported=async()=>[],clock=Date.now,open=path=>new DatabaseSync(path)}){
  const inFlight=new Map();let db,read,insert,finish

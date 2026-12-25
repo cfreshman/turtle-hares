@@ -18,18 +18,20 @@ function projectKey(){
 export async function judgeState(payload,signal,{getKey=projectKey,request=fetch,timeout=2300}={}){
   const key=getKey()
   if(!key)return {ok:false,reason:'not configured'}
-  const start=Date.now()
+  const start=performance.now();let phase='fetch',headersAt
+  const elapsed=()=>Math.round(performance.now()-start)
+  const timing=()=>({milliseconds:elapsed(),phase,...(headersAt!==undefined?{headersMs:Math.round(headersAt-start),bodyMs:Math.round(performance.now()-headersAt)}:{})})
   const lease=AbortSignal.any([signal,AbortSignal.timeout(timeout)])
   try{
     const response=await request('https://api.typesafe.ai/v1/systemone',{
       method:'POST',signal:lease,redirect:'error',
       headers:{...(payload.assets?{'TypeSafe-Danger-Zone-Images':'true'}:{}),Authorization:'Bearer '+key,'Content-Type':'application/json'},body:JSON.stringify(payload)})
-    if(!response.ok)return {ok:false,reason:'service error',status:response.status}
-    const value=await response.json()
+    headersAt=performance.now();phase='headers';if(!response.ok)return {ok:false,reason:'service error',status:response.status,timing:timing()}
+    phase='body';const value=await response.json()
     lease.throwIfAborted()
-    return {ok:true,answers:value.answers,model:String(value.model||'unreported').slice(0,40),ms:Date.now()-start,
+    return {ok:true,answers:value.answers,model:String(value.model||'unreported').slice(0,40),ms:elapsed(),timing:timing(),
       ...(Number.isSafeInteger(value.usage?.input_tokens)?{inputTokens:value.usage.input_tokens}:{})}
-  }catch{signal.throwIfAborted();return {ok:false,reason:lease.aborted?'timed out':'unavailable'}}
+  }catch{if(signal.aborted&&signal.reason?.name!=='TimeoutError')signal.throwIfAborted();return {ok:false,reason:lease.aborted?'timed out':'unavailable',timing:timing()}}
 }
 export const jevTool={type:'function',function:{
   name:'jev_decide',

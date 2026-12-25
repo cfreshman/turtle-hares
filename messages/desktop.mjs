@@ -65,7 +65,7 @@ export function frameSummary(row){
   return {frames,ms,late,worstMs,fps:ms?Math.round(frames*10000/ms)/10:null}
 }
 
-export function createMobile({root,stateRoot=root,enableRecall=false,personalTransfer,readUsage,board,receipts,servePeer,readAgents,work,leaseLocalPiModel,address=host,transport=link(address),pushNow=push.sendNotification,defaultWebcast='',phoneDecoder={computer:'pc',service:nemotron}}){
+export function createMobile({root,stateRoot=root,enableRecall=false,personalTransfer,readUsage,board,receipts,servePeer,readAgents,work,leaseLocalPiModel,hibernateBlocked=()=>false,hibernateAdmission=()=>'active',address=host,transport=link(address),pushNow=push.sendNotification,defaultWebcast='',phoneDecoder={computer:'pc',service:nemotron}}){
   if(!['pc','macold'].includes(phoneDecoder.computer)||!phoneDecoder.service||!['open','warm','close'].every(k=>typeof phoneDecoder.service[k]==='function'))throw Error('Invalid phone decoder configuration.')
   const db=new DatabaseSync(join(stateRoot,'phone-messages.sqlite'))
   const directPublicTools=pairedPublicTools({db})
@@ -248,7 +248,7 @@ const api=(name,body={},signal)=>realtime.ready()&&realtime.supports(name)?
     readQueue:()=>work?.({op:'work_status',compact:true}),readModel:readUsage,readNetwork:settingsNetwork,readMedia:()=>httpApi('pc-blob-stats',{},AbortSignal.timeout(3500)),readProviderUsage
   })
   let liveAfter=0,ackLive=false,quickUntil=0,lastUsage=0,lastReceipts=0
-  let lastTranscription
+  let lastTranscription,lastJarvisTranscription,speechParked=false
   const legacyMic=liveSpeech(async msg=>{
     const reader=keys,device=peer?.code
     const active=()=>registered&&!rotating&&!stopped&&reader&&reader===keys&&device===peer?.code
@@ -264,10 +264,12 @@ const api=(name,body={},signal)=>realtime.ready()&&realtime.supports(name)?
   const isolatedSpeech=enableRecall&&stateRoot===root&&process.platform==='win32'&&address===home&&phoneDecoder.computer==='pc'&&resolve(root)===resolve(process.env.LOCALAPPDATA||'', 'OrbitLocal')
   const mic=isolatedSpeech?createDedicatedSpeech({root,
     onState:state=>{if(state.device===peer?.code&&registered&&!rotating&&!stopped&&state.lastTranscription)lastTranscription=state.lastTranscription},
+    onJarvis:state=>{if(state.device===peer?.code&&registered&&!rotating&&!stopped)lastJarvisTranscription={computer:'pc',model:nemotronModel,dedicated:true,at:Date.now(),...state.metrics,stream:state.diagnostics}},
     onPreview:async(env,device)=>{if(registered&&!rotating&&!stopped&&peer?.code===device)await api('live',{...env,micLane:true})}
   }):legacyMic
   const micIngress=orderedMicIngress(msg=>{quickUntil=Date.now()+8500;legacyMic.receive(msg)})
   async function receiveMicPacket(packet,decoded,decodedReader){
+    if(speechParked||hibernateBlocked()&&!mic.inFlight())return
     const reader=decodedReader||keys,device=peer?.code
     const active=()=>registered&&!rotating&&!stopped&&reader&&reader===keys&&device===peer?.code
     if(!active()||packet?.from!=='phone'||packet.device!==device||!Number.isSafeInteger(packet.seq)||packet.seq<=0)return
@@ -280,10 +282,17 @@ const api=(name,body={},signal)=>realtime.ready()&&realtime.supports(name)?
   const nativeVoiceSeal=Symbol('native PC voice')
   let wakePref=null,wakeTimer=null,lastRelayAt=0,wakeRetry=0
   const nativeWake=enableRecall&&process.platform==='win32'&&stateRoot===root&&resolve(root)===resolve(process.env.LOCALAPPDATA,'OrbitLocal')
-  const wake=wakeController({indicator:nativeWake?createJarvisLights():undefined,stream:session=>nemotron.open(session),recognize:(pcm,active)=>transcribePC(pcm,{active})})
-  const wakeReady=()=>registered&&!stopped&&!rotating&&!!keys&&confirmedDevice===peer?.code&&Date.now()-lastRelayAt<60000
+  const wake=wakeController({indicator:nativeWake?createJarvisLights():undefined,stream:session=>isolatedSpeech?(mic.openLocal(session)||nemotron.open(session)):phoneDecoder.service.open(session),recognize:(pcm,active)=>transcribePC(pcm,{active})})
+  const wakeReady=()=>!speechParked&&registered&&!stopped&&!rotating&&!!keys&&confirmedDevice===peer?.code&&Date.now()-lastRelayAt<60000
   async function watchWake(){
     if(!nativeWake||stopped)return
+    if(speechParked){recordStatus(root,'hibernating');return}
+    // Let a current capture/finalization settle naturally during wind-down.
+    // No new wake listener is armed while authoritative mode is blocked.
+    if(hibernateBlocked()&&['ready','off','error'].includes(wake.phase())){
+      await wake.park();wakePref=null;recordStatus(root,'hibernating');return
+    }
+    if(hibernateBlocked()&&wake.phase()==='starting')return
     const pref=preference(root),next=pref&&(!pref.device||pref.device===peer?.code)?pref:null
     if(!next||!wakeReady()){
       wake.stop();wakePref=null;recordStatus(root,next?'waiting for paired Chat':'off');return
@@ -521,11 +530,12 @@ const api=(name,body={},signal)=>realtime.ready()&&realtime.supports(name)?
       return transcribe(audio,progress,{device:peer?.code,active,report})
     }
   }
-  async function dictation(row,session,clientStats){
+  async function dictation(row,session,clientStats,rejected=false){
     quickUntil=0
     const current=peer.code
     let body,failed=false
     try{
+      if(rejected||speechParked||hibernateBlocked())throw Error('Speech is hibernating.')
       must(Date.now()-row.at<15*60000,'Stale recording')
       const reader=keys
       const active=()=>registered&&!rotating&&!stopped&&peer?.code===current&&keys===reader
@@ -540,7 +550,7 @@ const api=(name,body={},signal)=>realtime.ready()&&realtime.supports(name)?
         void keys.seal({kind:'progress',session,value,body:'Transcribing'}).then(env=>api('live',env)).catch(()=>{})
       },active,report:info=>{lastTranscription={...info,streaming:false,fallback:true,stream:mic.diagnostics(session,audio.byteLength),client:micClientStats(clientStats),at:Date.now()}}})
       if(!active())return
-    }catch{body='Could not transcribe this recording. Try speaking closer to the microphone.';failed=true}
+    }catch{body=rejected||speechParked||hibernateBlocked()?'Turtle Hares is hibernating. Resume in Settings, then try dictation again.':'Could not transcribe this recording. Try speaking closer to the microphone.';failed=true}
     mic.clear(session)
     if(!registered||peer.code!==current)return
     const response=await keys.seal({kind:'draft',author:'system',body,reply:row.id,failed})
@@ -606,7 +616,22 @@ const api=(name,body={},signal)=>realtime.ready()&&realtime.supports(name)?
     prior.sort((a,b)=>a.seq-b.seq)
     return {prior,reference:thread.get(msg.reply)}
   }
+  async function hibernateReceipt(row,msg,active){
+    const mode=hibernateAdmission(row.at)
+    if(mode==='checking')throw Error('Hibernate mode is being verified; retry durable receipt.')
+    if(mode!=='hibernating')return false
+    if(!active())throw Error('Pairing changed')
+    if(!get('SELECT id FROM received WHERE id=?',row.id)){
+      // Retain any already-uploaded owner dictation attachment in the ordinary
+      // archive pipeline. No new model, routing or external classifier work.
+      if(msg.dictations?.length&&!msg.kind)run('INSERT OR IGNORE INTO recording_archive_pending(device,message) VALUES(?,?)',row.device,row.id)
+      await send({author:'system',body:'Turtle Hares is hibernating. Resume in Settings and resend this request.',reply:msg.id},'hibernate-blocked.'+msg.id,row.device)
+      if(active())run('INSERT OR IGNORE INTO received VALUES(?,?,?,?,?)',row.id,row.device,row.seq,JSON.stringify(row),row.at)
+    }
+    return true
+  }
   async function releaseChat(row,msg,context,active){
+    if(hibernateAdmission(row.at)!=='active'||hibernateBlocked())throw Error('Hibernate mode changed before routing.')
     if(!active()||get('SELECT id FROM received WHERE id=? AND device=?',row.id,row.device))throw Error('Ingress no longer active')
     if(msg.voiceProfile?.clip&&recordings.info(msg.voiceProfile.clip)?.clip===msg.voiceProfile.clip)recordings.bind(msg.id,msg.voiceProfile.clip)
     if(msg.dictations?.length&&!msg.kind)run('INSERT OR IGNORE INTO recording_archive_pending(device,message) VALUES(?,?)',row.device,row.id)
@@ -622,10 +647,11 @@ const api=(name,body={},signal)=>realtime.ready()&&realtime.supports(name)?
     if(!registered||row.device!==peer?.code||!Number.isSafeInteger(row.seq))return
     let msg
     try{msg=await keys.open(row)}catch{throw Error('Undecryptable relay entry.')}
-    if(msg.kind==='voice'&&row.from==='phone'){await dictation(row,msg.session,msg.streamStats);return}
+    if(msg.kind==='voice'&&row.from==='phone'){if(hibernateAdmission(row.at)==='checking')throw Error('Hibernate mode is being verified; retry durable dictation.');await dictation(row,msg.session,msg.streamStats,hibernateAdmission(row.at)==='hibernating');return}
     if(msg.kind==='draft'&&row.from==='pc')return
     const reader=keys,active=()=>registered&&!rotating&&!stopped&&row.device===peer?.code&&reader===keys
     if(msg.kind==='safetyDecision'){
+      if(row.from==='phone'&&msg.decision?.action!=='decline'&&await hibernateReceipt(row,msg,active))return
       if(row.from==='phone')await safety.decide({row,message:msg,active,release:async original=>{
         if(!active())throw Error('Pairing changed')
         const held=await reader.open(original)
@@ -644,6 +670,14 @@ const api=(name,body={},signal)=>realtime.ready()&&realtime.supports(name)?
       return
     }
     if((row.from==='phone'||pcVoice)&&!get('SELECT id FROM received WHERE id=?',row.id)){
+      // Exact named Pi stop is a deterministic cancellation, never an agent prompt.
+      // It must continue working even if the external classifier is offline.
+      if(!msg.kind&&!msg.photo&&!msg.tableRefs?.length&&msg.to==='agent'&&piAgents.stopNamed?.(msg.agentKey,msg.body,row.device)){
+        run('INSERT OR IGNORE INTO received VALUES(?,?,?,?,?)',row.id,row.device,row.seq,JSON.stringify(row),row.at)
+        await send({author:'system',body:'Stop requested.',reply:msg.id},'safety-stop.'+msg.id,row.device)
+        return
+      }
+      if(await hibernateReceipt(row,msg,active))return
       if(msg.kind==='voiceProfile'){
         let body,selected,card
         try{
@@ -668,13 +702,6 @@ const api=(name,body={},signal)=>realtime.ready()&&realtime.supports(name)?
         }
         return
       }
-      // Exact named Pi stop is a deterministic cancellation, never an agent prompt.
-      // It must continue working even if the external classifier is offline.
-      if(!msg.kind&&!msg.photo&&!msg.tableRefs?.length&&msg.to==='agent'&&piAgents.stopNamed?.(msg.agentKey,msg.body,row.device)){
-        run('INSERT OR IGNORE INTO received VALUES(?,?,?,?,?)',row.id,row.device,row.seq,JSON.stringify(row),row.at)
-        await send({author:'system',body:'Stop requested.',reply:msg.id},'safety-stop.'+msg.id,row.device)
-        return
-      }
       // All actual conversational routes (auto, local, named, Codex, native Jarvis)
       // pass through this gate before receive() can dispatch or steer anything.
       const context=await chatContext(row,msg)
@@ -686,6 +713,7 @@ const api=(name,body={},signal)=>realtime.ready()&&realtime.supports(name)?
       }
       const admission=await safety.check({row,message:msg,...context,previous:context.prior.at(-1),active,authenticatedOwner:row.from==='phone'&&msg.author==='you'&&!msg.kind})
       if(!admission.allow)return // held rows remain in encrypted quarantine, not chat history
+      if(await hibernateReceipt(row,msg,active))return
       await releaseChat(row,msg,context,active)
     }
     run('INSERT OR IGNORE INTO received VALUES(?,?,?,?,?)',row.id,peer.code,row.seq,JSON.stringify(row),row.at)
@@ -874,7 +902,7 @@ const api=(name,body={},signal)=>realtime.ready()&&realtime.supports(name)?
                   }catch{failed=true}
                 }
                 const pref=preference(root),enabled=!!(pref&&(!pref.device||pref.device===startDevice))
-                const phase=!enabled?'off':!wakeReady()?'waiting':Date.now()<wakeRetry?'error':wake.phase()==='off'?'starting':wake.phase()
+                const phase=!enabled?'off':speechParked||hibernateBlocked()?'hibernating':!wakeReady()?'waiting':Date.now()<wakeRetry?'error':wake.phase()==='off'?'starting':wake.phase()
                 const answer=await channel.seal({kind:'jarvisState',body:'Jarvis',reply:msg.id,enabled,phase,failed})
                 if(active())await api('live',answer,AbortSignal.timeout(7000))
               }
@@ -1007,7 +1035,7 @@ const api=(name,body={},signal)=>realtime.ready()&&realtime.supports(name)?
   async function activate(p){
     if(peer?.code!==p.code){mediaSeen.clear();lastMediaMutationSeq=0;lastMediaTiming=null;realtime.stop();wake.stop();wakePref=null;lastRelayAt=0;photoVisible=null;micFrames=null;phoneViewport=null;rosterDelivery=null;profileSeen.clear();pendingProfiles=null;mic.clear();micIngress.clear();liveAfter=0;ackLive=false;quickUntil=0}
     keys=await channel(desk,p.pk,'pc',p.code);peer=p;registered=true;realtime.start()
-    if(isolatedSpeech)mic.configure(p);else mic.warm()
+    if(!speechParked&&!hibernateBlocked()){if(isolatedSpeech)mic.configure(p);else mic.warm()}
     run("UPDATE pairing SET state='active' WHERE id=1 AND code=?",p.code)
     if(started)void loop()
     // User-authorized archive duration backfill uses the same paired app identity
@@ -1108,7 +1136,7 @@ const api=(name,body={},signal)=>realtime.ready()&&realtime.supports(name)?
       run('INSERT OR REPLACE INTO replacing VALUES(1,?,?)',next.code,next.pk)
       await api('replace',{...next,previous:peer.code,link:ticket.link,archive})
       await finishMove(next,JSON.stringify(archive))
-    }finally{rotating=false;if(isolatedSpeech&&registered&&peer)mic.configure(peer)}
+    }finally{rotating=false;if(!speechParked&&!hibernateBlocked()&&isolatedSpeech&&registered&&peer)mic.configure(peer)}
   }
   async function pair(provided){
     await boot()
@@ -1166,7 +1194,7 @@ const api=(name,body={},signal)=>realtime.ready()&&realtime.supports(name)?
     await boot()
     const s=await state()
     if(!registered&&saved()&&matchesAfter(saved(),s))await activate(saved())
-    return {url:home,recall:memory?.stats(),paired:matches(s),listening:working,photoVisible,micFrames,viewport:registered&&matches(s)?phoneViewport:undefined,rosterDelivery:registered&&matches(s)?rosterDelivery:undefined,speech:{...gpuState(),preferred:'pc',decoderComputer:phoneDecoder.computer,lastTranscription,micInFlight:mic.inFlight(),durableBusy:durable.busy(),...(isolatedSpeech?{dedicatedSpeech:mic.status()}:{})},qr:invitation?.status,expires:invitation?.expires,needsReconciliation:!!s.paired&&!matches(s),
+    return {url:home,recall:memory?.stats(),paired:matches(s),listening:working,photoVisible,micFrames,viewport:registered&&matches(s)?phoneViewport:undefined,rosterDelivery:registered&&matches(s)?rosterDelivery:undefined,speech:{...gpuState(),preferred:'pc',decoderComputer:phoneDecoder.computer,lastTranscription,lastJarvisTranscription,hibernating:speechParked,micInFlight:mic.inFlight(),durableBusy:durable.busy(),...(isolatedSpeech?{dedicatedSpeech:mic.status()}:{})},qr:invitation?.status,expires:invitation?.expires,needsReconciliation:!!s.paired&&!matches(s),
       notifications:!!s.push,lastPush:s.lastPush,lastOpenedSequence:lastSeen,queue:peer?get('SELECT count(*) AS n FROM outgoing WHERE device=? AND seq IS NULL',peer.code).n:0,issue:lastError||undefined,
       ...(historyNoteBackfill?{archiveDurationBackfill:historyNoteBackfill}:{}),...(defaultWebcast?{webcast:'enabled',webcastMusicGain,webcastSpeechGainDb}:{}),...(registered&&matches(s)&&lastMediaTiming?{mediaTiming:lastMediaTiming}:{})}
   }
@@ -1182,15 +1210,52 @@ const api=(name,body={},signal)=>realtime.ready()&&realtime.supports(name)?
     readCache={reader,cutoff,library,older}
     return library
   }
-  return {recall:memory,dreamHistory,dreams,outgoingReceipt:dreams.receipt,start,send,recent,conversationBoundary,conversationPage,conversationMemory,saveConversationMemory,pair,status,activity,directPersonalSpeech,editProfile:profiles.edit,measure:meters.measure,setReceiver:(fn,ready,chosen)=>{receive=fn;connectedReceiver=ready;voiceReady=chosen},connected:()=>registered,
+  // Called only from the receiver's authenticated owner hibernate
+  // coordinator. Keep pairing, management, archives and timers intact.
+  async function stopPiForHibernate(){
+    const device=peer?.code
+    if(!registered||rotating||stopped||!device)return {state:'unavailable'}
+    const rows=await piAgents.rows(),requested=[]
+    if(!registered||rotating||stopped||peer?.code!==device)return {state:'unavailable'}
+    for(const row of rows)if(row.busy&&row.stopToken&&row.key.startsWith('pi/')&&piAgents.stopNamed(row.key,'stop',device,row.stopToken))requested.push(row.key)
+    const busy=(await piAgents.rows()).filter(row=>row.busy).length
+    return {state:busy?'pending':'ready',requested:requested.length,busy:!!busy,busyCount:busy}
+  }
+  async function parkSpeechModels(){
+    if(mic.inFlight()||durable.busy()||isolatedSpeech&&mic.status().jarvisInFlight||!['ready','off','error'].includes(wake.phase()))return {state:'busy'}
+    speechParked=true;wakePref=null;recordStatus(root,'hibernating');micIngress.clear()
+    const wakeState=await wake.park()
+    legacyMic.clear()
+    const speech=isolatedSpeech?await mic.park():phoneDecoder.service.park?await phoneDecoder.service.park():{state:'unavailable'}
+    const parent=phoneDecoder.service===nemotron&&!isolatedSpeech?speech:await nemotron.park()
+    // A closed TLS connection does not prove the Mac model unloaded.
+    const decoder=phoneDecoder.computer==='macold'&&speech.state==='unloaded'?{state:'transport-parked'}:speech
+    const state=[wakeState,decoder,parent].every(r=>['unloaded','transport-parked'].includes(r.state))?'unloaded':'pending'
+    return {state,wake:wakeState,decoder,parent}
+  }
+  async function resumeSpeechModels(mode){
+    if(mode?.enabled!==false)return {state:'pending'}
+    speechParked=false
+    if(!registered||rotating||stopped||!peer)return {state:'pending'}
+    let speech
+    try{
+      if(isolatedSpeech){mic.configure(peer);speech=await mic.resume()}else speech=phoneDecoder.service.resume?await phoneDecoder.service.resume():{state:'unavailable'}
+      // Parent fallback engine stays lazy, but is no longer gated.
+      if(isolatedSpeech||phoneDecoder.service!==nemotron)nemotron.unpark?.()
+    }catch{speech={state:'pending'}}
+    wakeRetry=0;await watchWake().catch(()=>{})
+    const wanted=!!preference(root),wakeState=!wanted?'off':hibernateBlocked()?'pending-admission':wake.phase()
+    return {state:speech.state==='ready'?'ready':'pending',decoder:speech,wake:wakeState}
+  }
+  return {stopPiForHibernate,parkSpeechModels,resumeSpeechModels,recall:memory,dreamHistory,dreams,outgoingReceipt:dreams.receipt,start,send,recent,conversationBoundary,conversationPage,conversationMemory,saveConversationMemory,pair,status,activity,directPersonalSpeech,editProfile:profiles.edit,measure:meters.measure,setReceiver:(fn,ready,chosen)=>{receive=fn;connectedReceiver=ready;voiceReady=chosen},connected:()=>registered,
     setAutomationWake:fn=>{automationWake=fn},
     automationApi:(name,body)=>{must(registered&&!rotating&&!stopped&&peer?.code&&keys,'Pairing unavailable.');return api(name,body,AbortSignal.timeout(8000))},
     automationOpen:envelope=>{must(registered&&!rotating&&!stopped&&peer?.code&&keys,'Pairing unavailable.');return keys.open(envelope)},
     automationSeal:payload=>{must(registered&&!rotating&&!stopped&&peer?.code&&keys,'Pairing unavailable.');return keys.seal({kind:'automation-definition',body:JSON.stringify(payload)})},
     currentDevice:()=>registered&&!rotating?peer?.code:undefined,
     agentAliases:device=>profiles.aliases(device),agentProfileCatalog:(rows,key)=>profiles.catalog(rows,key),
-    piAgent:key=>piAgents.profile(key),piRows:()=>piAgents.rows(),wrapUpPi:id=>piAgents.wrapUp(id),runPi:id=>piAgents.run(id),dispatchPi:(...args)=>piAgents.dispatch(...args),startPiAutomation:(...args)=>piAgents.startAutomation(...args),piAutomationActive:(...args)=>piAgents.automationActive(...args),
-    recoverPi:(...args)=>piAgents.recover(...args),
+    piAgent:key=>piAgents.profile(key),piRows:()=>piAgents.rows(),wrapUpPi:id=>piAgents.wrapUp(id),runPi:id=>hibernateBlocked()?Promise.reject(Error('Turtle Hares is hibernating.')):piAgents.run(id),dispatchPi:(...args)=>hibernateBlocked()?Promise.reject(Error('Turtle Hares is hibernating.')):piAgents.dispatch(...args),startPiAutomation:(...args)=>hibernateBlocked()?Promise.reject(Error('Turtle Hares is hibernating.')):piAgents.startAutomation(...args),piAutomationActive:(...args)=>piAgents.automationActive(...args),
+    recoverPi:(...args)=>hibernateBlocked()?Promise.reject(Error('Turtle Hares is hibernating.')):piAgents.recover(...args),
     piDiagnostic:(id,device)=>piAgents.diagnostic(id,device),
     owns:device=>!!(device&&registered&&!rotating&&peer?.code===device),
     stop(){stopped=true;clearInterval(blobTimer);clearInterval(warmRain);rainStream.close();realtime.stop();clearInterval(wakeTimer);wake.stop();const closing=piAgents.stop();memory?.stop();mic.clear();mic.close();void parkSpeech();worker?.abort();return closing},async run(op,args){

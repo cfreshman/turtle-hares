@@ -1,9 +1,9 @@
 import { channel } from '../public/keys.mjs'
 const TH_OPEN=d=>channel(d,d.desk,'phone',d.code)
-const cache='th-shell-199'
+const cache='th-shell-200'
 const assets=['/','/app.mjs','/recall.mjs','/app.css','/store.mjs','/photo.mjs','/speech.mjs','/keys.mjs','/icons.svg','/icon-40.png','/icon-192.png','/icon-180.png','/app.webmanifest','/noto-sans-mono.ttf']
 self.addEventListener('install',e=>e.waitUntil(caches.open(cache).then(c=>c.addAll(assets)).catch(()=>{}).then(()=>self.skipWaiting())))
-assets.push('/ingress-safety.mjs','/settings-health.mjs','/settings-health.css','/public-tool-panel.mjs','/fast-final.mjs','/automations.mjs','/deployment-profile.mjs','/deployment-profile.local.js','/share-recording.mjs')
+assets.push('/ingress-safety.mjs','/settings-health.mjs','/hibernate.mjs','/settings-health.css','/public-tool-panel.mjs','/fast-final.mjs','/automations.mjs','/deployment-profile.mjs','/deployment-profile.local.js','/share-recording.mjs')
 assets.push('/panels.mjs','/usage.mjs','/outputs.mjs','/reader101.mjs','/v1/reader-frame','/board.mjs','/board.css','/board-data.mjs','/table-data.mjs','/table-wire.mjs','/table-pane.mjs','/table-pane.css','/table-compose.css','/table-refs.mjs','/app-permissions.mjs','/bloom.mjs','/ripple.mjs','/markdown-it.min.js','/scanner.mjs','/jsQR.js','/pcm.js','/pictures.mjs','/render-codec.mjs')
 assets.push('/socket-client.mjs','/now-playing.mjs','/now-playing.css','/documents.mjs','/readings.mjs','/score-history.mjs','/pca.mjs','/readings.css','/finish.css','/character.mjs','/audio-notes.mjs','/recording-data.mjs','/recordings.mjs','/animated-note.mjs','/voice-format.mjs','/voice-paint.mjs','/agents.mjs')
 self.addEventListener('activate',e=>e.waitUntil((async()=>{

@@ -6,7 +6,7 @@ import {freemem,totalmem} from 'node:os';
 import {promisify} from 'node:util';
 import {join} from 'node:path';
 import {setTimeout as delay} from 'node:timers/promises';
-import {randomUUID} from 'node:crypto';
+import {randomUUID,createHash} from 'node:crypto';
 import {fileURLToPath} from 'node:url';
 
 const host='127.0.0.1', port=3210;
@@ -22,12 +22,14 @@ import {nightlyFunctional} from './control/nightly-functional.mjs';
 import {classifyConsole} from './control/ingress-safety.mjs';
 import {createMobile} from './messages/desktop.mjs';
 import {configuredPhoneDecoder} from './messages/macold-nemotron.mjs';
-import {parkSpeech} from './messages/gpu-speech.mjs';
+import {parkSpeech,hibernateGpuSpeech,resumeGpuSpeech} from './messages/gpu-speech.mjs';
 import {createDesk} from './control/dispatch.mjs';
 import {linkTag,registerLink} from './control/desktop-link.mjs';
 import {receiverProbe,stopReceiver} from './control/receiver-launcher.mjs';
 import {loadStandingTalkAtStartup} from './control/standing-talk-config.mjs';
 import {createRestartWrapUp} from './control/restart-wrapup.mjs';
+import {hibernateController} from './control/hibernate-controller.mjs';
+import {reconcileMacHosts} from './control/hibernate-mac-hosts.mjs';
 const here=fileURLToPath(new URL('.', import.meta.url));
 const key=randomUUID();
 const files=new Map([
@@ -68,12 +70,14 @@ async function readJson(url,timeout=4000) {
   return r.json();
 }
 
-let active=false,maintenance=null;
+let active=false,maintenance=null,consoleAbort=null,routeAbort=null,hibernate,dreams;
+const hibernateBlocked=()=>hibernate?.blocked()??true;
+const hibernateAdmission=(at)=>{const state=hibernate?.state();return state?.enabled===true||state?.version>0&&Number.isSafeInteger(at)&&at<=state.changedAt?"hibernating":hibernateBlocked()?"checking":"active"};
 const conversationCompactionStatus={phase:'waiting_for_macbroke',updated:Date.now()};
 // Normal diagnostics yield to new jobs. A deliberate in-process model comparison
 // can reserve the slot at an idle boundary without changing any job or checkpoint.
 export async function whenIdle(run,{exclusive=false}={}){
-  if(active||maintenance||!server.listening)return false;
+  if(hibernateBlocked()||active||maintenance||!server.listening)return false;
   const ctrl=new AbortController();
   const task={ctrl,exclusive};
   maintenance=task;
@@ -92,12 +96,13 @@ async function interruptMaintenance(){
   if(task){task.ctrl.abort();await task.end.catch(()=>{})}
 }
 async function background(body,signal,send,project){
+  if(hibernateBlocked())throw Error('System hibernating.');
   if(active)throw Error('busy');
   active=true;
   try{await interruptMaintenance();await generate(body,signal,send,project)}
   finally{active=false;scheduleRelease()}
 }
-background.ready=()=>!active;
+background.ready=()=>!hibernateBlocked()&&!active;
 const dataRoot=join(process.env.LOCALAPPDATA,'OrbitLocal');
 const restartWrapUp=createRestartWrapUp({folder:dataRoot,native:()=>phoneDesk.wrapUp(),pi:id=>mobile.wrapUpPi(id),unsupported:async()=>{const rows=await bridge({op:'agent_roster'},AbortSignal.timeout(8500));return rows.filter(r=>r.busy&&(r.key.startsWith('mac/')||r.key.startsWith('local/')||r.key==='dreamer')).map(r=>({agent:r.name,state:'unsupported',reason:'No verified cooperative steering path for this active runtime.'}))}});
 function modelState(){
@@ -110,14 +115,15 @@ import {peerService} from './control/peer-service.mjs'
 import {cyrusWebcast} from './voice-notes/webcast.mjs'
 // Reserve the same one local GPU worker for the entire Durable turn, including tools/steering.
 async function leaseLocalPiModel({model,signal,progress,rejectIfBusy=false}){
+  if(hibernateBlocked())throw Error('System hibernating.');
   if(model==='neutrino-2')return (await import('./control/neutrino-local-lease.mjs')).leaseNeutrino({signal,progress,rejectIfBusy});
   if(rejectIfBusy&&active)throw Error("Local engine busy.")
-  while(active){signal.throwIfAborted();await delay(300,undefined,{signal})}
-  signal.throwIfAborted();active=true;let closed=false;
+  while(active){signal.throwIfAborted();if(hibernateBlocked())throw Error('System hibernating.');await delay(300,undefined,{signal})}
+  signal.throwIfAborted();if(hibernateBlocked())throw Error('System hibernating.');active=true;let closed=false;
   const close=()=>{if(!closed){closed=true;active=false;scheduleRelease()}};
   try{await interruptMaintenance();const endpoint=await openLocalPiEndpoint(model,signal,progress);return {...endpoint,close}}catch(error){close();throw error}
 }
-const mobile=createMobile({enableRecall:true,leaseLocalPiModel,root:dataRoot,phoneDecoder:configuredPhoneDecoder(dataRoot),defaultWebcast:cyrusWebcast,readUsage:()=>history?.report(),
+const mobile=createMobile({enableRecall:true,hibernateBlocked,hibernateAdmission,leaseLocalPiModel,root:dataRoot,phoneDecoder:configuredPhoneDecoder(dataRoot),defaultWebcast:cyrusWebcast,readUsage:()=>history?.report(),
   readAgents:()=>bridge({op:'agent_roster'},AbortSignal.timeout(8500)),
   servePeer:peerService({appearance:(key,value)=>mobile.editProfile(key,value),readWork:args=>bridge(args,AbortSignal.timeout(7000)),inventory:async()=>(await import('./control/fleet.mjs')).fleet('computers')}),
   receipts:device=>bridge({op:'handoff_receipts',device},AbortSignal.timeout(7000)),
@@ -133,19 +139,111 @@ async function phoneResources(query){
 async function routePhone(data){
   let next=0
   while(active){
+    if(hibernateBlocked())throw Error('System hibernating.');
     if(Date.now()>=next){data.progress?.('Waiting for the current local job to finish.');next=Date.now()+20000}
     await delay(300)
   }
-  const deadline=AbortSignal.timeout(720000);
+  if(hibernateBlocked())throw Error('System hibernating.');
+  const ctrl=new AbortController();routeAbort=ctrl;const deadline=AbortSignal.any([AbortSignal.timeout(720000),ctrl.signal]);
   active=true;
   let stage='Starting the local lead'
   const report=text=>{if(text&&text!==stage){stage=text;data.progress?.(stage)}}
   const heartbeat=setInterval(()=>data.progress?.(stage),18000)
   try{await interruptMaintenance();return await decidePhone({...data,progress:report},deadline)}
-  finally{clearInterval(heartbeat);active=false;scheduleRelease()}
+  finally{clearInterval(heartbeat);if(routeAbort===ctrl)routeAbort=null;active=false;scheduleRelease()}
 }
 let phoneDesk,phoneStart,bridge;
+const receiverBootId=randomUUID();
+let registeredBootOwner=null;
+async function registerReceiverBoot(){
+ const owner=mobile.currentDevice();if(!owner)throw Error('Pairing unavailable')
+ if(registeredBootOwner!==owner){const result=await mobile.automationApi('receiver-boot',{bootId:receiverBootId});if(result?.current!==true||result.bootId!==receiverBootId||mobile.currentDevice()!==owner)throw Error('Receiver boot registration not confirmed');registeredBootOwner=owner}
+ return owner
+}
+async function readyReceiverBoot(){
+ const owner=await registerReceiverBoot();const result=await mobile.automationApi('receiver-ready',{bootId:receiverBootId});if(!result?.ready||result.bootId!==receiverBootId||mobile.currentDevice()!==owner)throw Error('Receiver readiness not confirmed')
+}
+async function restartOperatorWrapUp(id){
+ if(typeof id!=='string'||!(/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(id)))throw Error('A stable operator request UUID is required.')
+ await registerReceiverBoot()
+ const held=await mobile.automationApi('restart-hold',{bootId:receiverBootId,requestId:id})
+ if(held?.duplicate&&!held.held)return {requestId:id,state:'uncertain',reason:'Prior receiver restart request was not replayed.',results:[]}
+ if(!held?.held||held.bootId!==receiverBootId)throw Error('Could not confirm automation admission hold; wrap-up was not sent.')
+ const result=await restartWrapUp(id)
+ return {...result,automationHold:true}
+}
+let lastInitialRecovery=false,remoteHibernate=null;
+const remotePending=()=>[{id:'macbroke',label:'Macbroke',state:'pending'},{id:'macold',label:'Macold',state:'pending'}]
+function remoteForMode(mode){
+ const key=mobile.currentDevice()+'/'+mode.version
+ if(remoteHibernate?.key!==key){remoteHibernate?.controller.abort();remoteHibernate={key,controller:new AbortController(),hosts:remotePending(),job:null}}
+ const current=remoteHibernate
+ if(!current.job&&mode.stillCurrent()){
+   const signal=AbortSignal.any([mode.signal,current.controller.signal])
+   current.job=reconcileMacHosts({...mode,signal,stillCurrent:()=>remoteHibernate===current&&mode.stillCurrent()}).then(hosts=>{if(remoteHibernate===current&&mode.stillCurrent())current.hosts=hosts}).catch(()=>{if(remoteHibernate===current&&mode.stillCurrent())current.hosts=remotePending()}).finally(()=>{current.job=null})
+ }
+ return current.hosts
+}
+const wrapId=(version)=>{const h=createHash('sha256').update('hibernate/'+mobile.currentDevice()+'/'+version).digest('hex');return h.slice(0,8)+'-'+h.slice(8,12)+'-4'+h.slice(13,16)+'-a'+h.slice(17,20)+'-'+h.slice(20,32)};
+async function reconcileHibernate(mode){
+ const {enabled,version,stillCurrent,progress}=mode;
+ const pc=(state,detail)=>({id:'pc',label:'PC',state,...(detail?{detail}:{})})
+ const pendingHosts=remotePending
+ if(!stillCurrent())return [pc('pending')]
+ if(enabled){
+   // Pause queued local tasks, abort only owned active inference and exact Pi
+   // stop tokens. The native operator message is idempotent across restarts.
+   const drained=await bridge.hibernateDrain(mode);
+   const dream=await dreams?.pauseForHibernate(mode);
+   if(!stillCurrent())return [pc('pending')]
+   consoleAbort?.abort();routeAbort?.abort();
+   await interruptMaintenance();
+   const pi=await mobile.stopPiForHibernate(mode);
+   if(!stillCurrent())return [pc('pending')]
+   if(pi?.state==='ready'&&!pi.busy)bridge.hibernateCloseIdlePi(mode)
+   const wrapped=await restartWrapUp(wrapId(version));
+   if(!stillCurrent())return [pc('pending')]
+   let busyNative=0,unknownNative=false;
+   const checkedNative=new Set();
+   for(const p of [{threadId:phoneDesk.pool?.primary()},...(phoneDesk.pool?.profiles()||[]).filter(p=>!p.retired)]){
+     if(!p.threadId||checkedNative.has(p.threadId))continue;checkedNative.add(p.threadId)
+     const state=await phoneDesk.turnStatus?.(p.threadId,p.model).catch(()=>null)
+     if(state==='active')busyNative++
+     else if(!['idle','notLoaded'].includes(state))unknownNative=true
+   }
+   if(!stillCurrent())return [pc('pending')]
+   const workers=unknownNative||pi?.state==='unavailable'||!Number.isSafeInteger(pi?.busyCount)||drained.peerBusy?null:drained.localWorkerCount+pi.busyCount+busyNative+Number(!!consoleAbort)+Number(!!routeAbort)+Number(dream?.state==='draining'&&!dreams?.busy())
+   const waiting=[pc('draining','Waiting for owned work to stop or reach a safe checkpoint.'),{id:'dreamer',label:'Dreamer',state:dream?.state||'pending',detail:dream?.detail},...pendingHosts()]
+   progress?.({workers,hosts:waiting})
+   if(drained.busy||active||pi?.busy||busyNative||dreams?.busy()||dream?.state==='draining')return waiting
+   const speech=await mobile.parkSpeechModels(mode);
+   if(!stillCurrent())return [pc('pending')]
+   const gpu=await hibernateGpuSpeech();
+   if(!stillCurrent())return [pc('pending')]
+   await release();
+   if(!stillCurrent())return [pc('pending')]
+   const modelsUnloaded=!status().some(m=>m.loaded);
+   const remote=remoteForMode(mode);
+   if(!stillCurrent())return [pc('pending')]
+   const localReady=modelsUnloaded&&speech?.state==='unloaded'&&gpu?.state==='unloaded'&&pi?.state==='ready'
+   const hosts=[localReady&&!unknownNative?pc('hibernated'):pc(localReady?'unsupported':'draining',localReady?'Native desktop status not confirmed.':'Waiting for speech/model release.'),{id:'dreamer',label:'Dreamer',state:dream?.state||'pending',detail:dream?.detail},...remote]
+   progress?.({workers:unknownNative||pi?.state==='unavailable'?null:0,hosts});return hosts
+ }
+ const dream=await dreams?.resumeFromHibernate(mode);
+ if(!stillCurrent())return [pc('pending')]
+ const speech=await mobile.resumeSpeechModels(mode);
+ if(!stillCurrent())return [pc('pending')]
+ const gpu=await resumeGpuSpeech();
+ if(!stillCurrent())return [pc('pending')]
+ const remote=remoteForMode(mode);
+ if(!stillCurrent())return [pc('pending')]
+ // Only recover the ordinary queue once on a normal (never-hibernated) boot.
+ // Resuming from Hibernate never auto-replays any old request.
+ if(speech?.state==='ready'&&gpu?.state==='ready')await readyReceiverBoot().catch(()=>{})
+ const hosts=[speech?.state==='ready'&&gpu?.state==='ready'?pc('active'):pc('resuming','Waiting for configured speech services.'),{id:'dreamer',label:'Dreamer',state:dream?.state||'pending',detail:dream?.detail},...remote];progress?.({workers:null,hosts});return hosts
+}
 async function chat(req,res){
+  if(hibernateBlocked())return json(res,{error:'System hibernating. Wake it in Settings.'},409);
   if(active) return json(res,{error:'Another reply is running. Let it finish or stop it first.'},409);
   let raw='';
   req.setEncoding('utf8');
@@ -153,9 +251,10 @@ async function chat(req,res){
     raw+=part;
     if(raw.length>96*1024*1024) return json(res,{error:'This request exceeds 96 MiB. Split the attachment.'},413);
   }
+  if(hibernateBlocked())return json(res,{error:'System hibernating. Wake it in Settings.'},409);
   if(active) return json(res,{error:'Another reply is running. Try again shortly.'},409);
   active=true;
-  const abort=new AbortController();
+  const abort=new AbortController();consoleAbort=abort;
   res.once('close',()=>abort.abort());
   const send=value=>res.write(JSON.stringify(value)+'\n');
   try {
@@ -179,7 +278,7 @@ async function chat(req,res){
     }
   } finally {
     scheduleRelease();
-    active=false;
+    if(consoleAbort===abort)consoleAbort=null;active=false;
     if(!res.writableEnded) res.end();
   }
 }
@@ -249,7 +348,7 @@ const server=http.createServer(async(req,res)=>{
         }
         try{
           const request=JSON.parse(text)
-          if(request.op==='restart_wrapup'){if(Object.keys(request).some(k=>!['op','requestId'].includes(k)))throw Error('Unexpected operator fields.');return json(res,await restartWrapUp(request.requestId))}
+          if(request.op==='restart_wrapup'){if(Object.keys(request).some(k=>!['op','requestId'].includes(k)))throw Error('Unexpected operator fields.');return json(res,await restartOperatorWrapUp(request.requestId))}
           if(request.op==='test_local_route'){
             if(request.example==='context'){
               if(active)throw Error('The local engine is busy.')
@@ -315,7 +414,8 @@ async function launch(){
     // Only the process owning the listening port can recover work or run the
     // queue. Starting a second launcher must never touch the running worker.
     loadStandingTalkAtStartup();
-    bridge=createBridge({execute:background,models:status,root:dataRoot,mobile,conversationCompactionStatus:()=>conversationCompactionStatus,
+    hibernate=hibernateController({root:dataRoot,device:mobile.currentDevice,api:mobile.automationApi,apply:reconcileHibernate,onReady:mode=>{if(mode.version===0&&!lastInitialRecovery){lastInitialRecovery=true;bridge.recoverInitial()}}});
+    bridge=createBridge({execute:background,models:status,root:dataRoot,mobile,hibernateBlocked,hibernateAdmission,conversationCompactionStatus:()=>conversationCompactionStatus,
       makeDesk:options=>(phoneDesk=createDesk({...options,handlerEnabled:true,route:routePhone,localContext:phoneResources,inventory:async()=>(await import('./control/fleet.mjs')).fleet('computers')}))});
     console.log('turtle-hares is running on '+base);
     try{
@@ -323,16 +423,20 @@ async function launch(){
       history.start();
       server.once('close',()=>history.stop());
     }catch{console.warn('PC resource history unavailable.')}
-    const dreams=dreaming(mobile);
+    dreams=dreaming(mobile,{isSuspended:hibernateBlocked});
     server.once('close',()=>dreams.stop());
     phoneStart=mobile.start();
     dreams.start();
-    const nightly=nightlyFunctional({folder:dataRoot,root:here,whenIdle});
+    const nightly=nightlyFunctional({folder:dataRoot,root:here,whenIdle,isSuspended:hibernateBlocked});
     nightly.start();
     server.once('close',()=>nightly.stop());
+    hibernate.start();server.once('close',()=>hibernate.close());
     void phoneStart.then(async()=>{
-      if(mobile.connected()&&(await mobile.status()).paired)await phoneDesk.restore();
+      const paired=mobile.connected()&&(await mobile.status()).paired
+      if(!paired){hibernate.allowInitialUnpaired();bridge.recoverInitial()}
+      await hibernate.tick()
     }).catch(()=>console.warn('Desktop inbox restoration deferred.'));
+    // Ordinary management, pairing, receipts and Station remain available.
   });
 }
 export const launched=launch().catch(e=>{console.error(e.message);process.exitCode=1});

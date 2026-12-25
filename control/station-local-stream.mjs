@@ -2,7 +2,7 @@ import {writeFile,rename,unlink} from 'node:fs/promises';
 import {randomUUID} from 'node:crypto';
 import {fileURLToPath} from 'node:url';
 const location=fileURLToPath(new URL('../work/glimmer-station-events.json',import.meta.url));
-const phase=new Set(['Starting','Reading prompt.','Thinking.','Writing.','Reading tool output.','Finished','Failed','Paused','Cancelled','Waiting for GPU','Needs input','Ready for Codex to review']);
+const phase=new Set(['Starting','Reading prompt.','Thinking.','Writing.','Reading tool output.','Wrap-up requested.','Finished','Failed','Paused','Cancelled','Waiting for GPU','Needs input','Ready for Codex to review']);
 const toolName=/^[a-z][a-z0-9_]{0,63}$/;
 const secret=/(?:\b(?:sk-(?:proj-)?[A-Za-z0-9_-]{8,}|gh[pousr]_[A-Za-z0-9_]{8,}|github_pat_[A-Za-z0-9_]{8,}|AKIA[A-Z0-9]{12,})\b|\bBearer\s+\S+|\b(?:bearer|password|authorization|api[_ -]?key|secret|token)\s*[:=]\s*\S+|-----BEGIN [^-]+PRIVATE KEY-----[\s\S]*?-----END [^-]+PRIVATE KEY-----)/gi;
 const clean=s=>s.replace(secret,'[redacted]').replace(/[\x00-\x08\x0b-\x1f\x7f]/g,'');

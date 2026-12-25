@@ -29,13 +29,19 @@ export function mediaState(o){
 }
 // This registry handles only the capability instantiated below. It has no
 // arbitrary target, execution, file or generic message forwarding operation.
-export function createRainMediaLane({paired,currentOwner,load,save,emit,now=Date.now,timeout=8000}){
+export function createRainMediaLane({paired,currentOwner,load,save,emit,now=Date.now,timeout=8000,hibernateMode,hibernateStatus}){
  if(![paired,currentOwner,load,save,emit].every(f=>typeof f==='function'))throw Error('Required trusted registry services absent')
  let enrollment=null,rain=null,latest=null,version=0
  const subscribers=new Map(),pending=new Map(),receipts=new Map()
  const send=(s,m)=>{if(s?.readyState===1)emit(s,m)}
  const activePhone=async auth=>auth?.role==='phone'&&auth.expires>now()&&(await paired(auth.token,auth.device))?.role==='phone'&&await currentOwner()===auth.device
  const activeRain=async r=>r&&rain===r&&r.socket.readyState===1&&await currentOwner()===r.owner&&equal((await load())?.hash,r.hash)
+ async function syncHibernate(){
+   const r=rain;if(!hibernateMode||!hibernateStatus||!await activeRain(r))return
+   const mode=await hibernateMode(r.owner);if(!mode||!await activeRain(r))return
+   if(r.hibernateLifecycle)send(r.socket,{type:'rainLifecycleDesired',enabled:mode.enabled,version:mode.version})
+   else await hibernateStatus(r.owner,{version:mode.version,state:'unsupported'})
+ }
  async function publish(owner,state){
    latest={owner,state,version:++version}
    for(const [socket,auth] of subscribers)if(auth.device===owner&&await activePhone(auth))send(socket,{type:'rainMediaState',state,version:latest.version})
@@ -80,8 +86,8 @@ export function createRainMediaLane({paired,currentOwner,load,save,emit,now=Date
      const e=enrollment
      if(!e||e.expires<=now()||!token.test(m.token||'')||typeof m.code!=='string'||!equal(e.code,m.code)||await currentOwner()!==e.owner)return false
      if(enrollment!==e)return false;enrollment=null;const credential={owner:e.owner,hash:digest(m.token)}
-     await save(credential);if(rain)rain.socket.close();rain={socket,...credential};latest=null
-     send(socket,{type:'rainMediaReady'})
+     await save(credential);if(rain)rain.socket.close();rain={socket,...credential,hibernateLifecycle:m.hibernateLifecycle===true};latest=null
+     send(socket,{type:'rainMediaReady'});void syncHibernate().catch(()=>{})
      for(const [s,a] of subscribers)if(await activePhone(a))send(s,{type:'rainMediaAvailability',online:true})
      return true
    }
@@ -89,11 +95,15 @@ export function createRainMediaLane({paired,currentOwner,load,save,emit,now=Date
      if(!token.test(m.token||''))return false
      const record=await load()
      if(!record||record.owner!==await currentOwner()||!equal(record.hash,digest(m.token)))return false
-     if(rain&&rain.socket!==socket)rain.socket.close();rain={socket,...record};latest=null;send(socket,{type:'rainMediaReady'})
+     if(rain&&rain.socket!==socket)rain.socket.close();rain={socket,...record,hibernateLifecycle:m.hibernateLifecycle===true};latest=null;send(socket,{type:'rainMediaReady'});void syncHibernate().catch(()=>{})
      for(const [s,a] of subscribers)if(await activePhone(a))send(s,{type:'rainMediaAvailability',online:true})
      return true
    }
    if(!rain||rain.socket!==socket||!await activeRain(rain))return false
+   if(m.type==='rainLifecycleState'){
+     if(!rain.hibernateLifecycle||!hibernateStatus||m.component!=='supertonic'||!integer(m.version,0,Number.MAX_SAFE_INTEGER)||!['unloaded','ready','pending','unavailable'].includes(m.state))return false
+     await hibernateStatus(rain.owner,{version:m.version,state:m.state});return true // Stale generation ignored, not a reconnect loop.
+   }
    if(m.type==='rainMediaState'){
      const state=mediaState(m.state);if(!state)return false;await publish(rain.owner,state);return true
    }
@@ -113,5 +123,5 @@ export function createRainMediaLane({paired,currentOwner,load,save,emit,now=Date
      for(const [s] of subscribers)send(s,{type:'rainMediaAvailability',online:false})
    }
  }
- return {fromPhone,fromRain,close}
+ return {fromPhone,fromRain,close,syncHibernate}
 }
