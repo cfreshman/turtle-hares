@@ -1,5 +1,6 @@
 import {readFileSync,lstatSync} from 'node:fs'
 import {parseEnv} from 'node:util'
+import {localRecallEmbedding,recallDimensions} from './recall-embedding.mjs'
 
 // Deliberately ignore process-wide keys and other projects' configuration.
 function projectKey(){
@@ -11,7 +12,6 @@ function projectKey(){
 }
 
 const model='text-embedding-3-small',dimensions=512
-const modelTag=model+':'+dimensions
 const privateText=/(?:\bsk-[\w-]{16,}|\bgithub_pat_|\bgh[pousr]_[\w]{20,}|-----BEGIN .*PRIVATE KEY|\bBearer\s+\S{10,}|(?:api[_-]?key|password|token)\s*[:=]\s*\S+)/i
 function field(s,max){
   if(typeof s!=='string'||!s.trim()||s.length>max||privateText.test(s))throw Error('Use short, non-secret memory text.')
@@ -45,7 +45,19 @@ export async function embedToolSearchText(input,signal=new AbortController().sig
   return vectors(key,input,signal)
 }
 
-export function createRecall(db,{getKey=projectKey,embed=vectors}={}){
+function cachedVectors(value){
+  if(!Array.isArray(value)||!value.length||!value.every(v=>Array.isArray(v)&&v.length===recallDimensions&&v.every(Number.isFinite)&&Math.abs(Math.hypot(...v)-1)<0.001))throw Error('Invalid local cached vectors')
+  return value
+}
+function parseCached(row,tag){
+  if(row.model!==tag||!row.embedding)return
+  try{return cachedVectors(JSON.parse(row.embedding))}catch{}
+}
+function closest(a,b){
+  return Math.max(...a.flatMap(x=>b.map(y=>x.reduce((sum,v,i)=>sum+v*y[i],0))))
+}
+
+export function createRecall(db,{loadEmbedding=localRecallEmbedding}={}){
   db.exec(`CREATE TABLE IF NOT EXISTS th_memory(
     name TEXT PRIMARY KEY, layer TEXT NOT NULL, note TEXT NOT NULL, source TEXT NOT NULL,
     updated INTEGER NOT NULL, embedding TEXT, model TEXT)`)
@@ -68,39 +80,40 @@ export function createRecall(db,{getKey=projectKey,embed=vectors}={}){
     if(!Number.isInteger(limit)||limit<1||limit>20)throw Error('Choose 1 to 20 results.')
     const rows=db.prepare("SELECT * FROM th_memory WHERE layer='context' ORDER BY updated DESC").all()
     const terms=new Set(query.toLowerCase().match(/[\p{L}\p{N}]+/gu)||[])
-    let mode='keyword',reason,queryVector
+    let mode='keyword',reason,queryVector,modelTag
+    const indexed=new Map()
     if(args.semantic!==false&&rows.length){
       try{
-        const key=getKey()
-        if(!key)reason='No project key configured'
-        else{
-          const missing=rows.filter(r=>r.model!==modelTag||!r.embedding)
-          const save=db.prepare("UPDATE th_memory SET embedding=?,model=? WHERE name=? AND note=? AND layer='context'")
-          // Index only saved context text. Never send core, provenance, chat or file contents automatically.
-          for(let i=0;i<missing.length;i+=24){
-            const batch=missing.slice(i,i+24)
-            const values=await embed(key,batch.map(m=>m.note),signal)
-            batch.forEach((m,n)=>{
-              m.embedding=JSON.stringify(values[n])
-              save.run(m.embedding,modelTag,m.name,m.note)
-            })
+        signal.throwIfAborted()
+        const {tag,encode}=await loadEmbedding()
+        const save=db.prepare("UPDATE th_memory SET embedding=?,model=? WHERE name=? AND note=? AND layer='context'")
+        // Only saved context text and the query enter the local CPU encoder.
+        for(const row of rows){
+          signal.throwIfAborted()
+          let value=parseCached(row,tag)
+          if(!value){
+            value=cachedVectors(await encode(row.note,signal))
+            save.run(JSON.stringify(value),tag,row.name,row.note)
           }
-          ;[queryVector]=await embed(key,[query],signal)
-          mode='semantic'
+          indexed.set(row.name,value)
         }
+        queryVector=cachedVectors(await encode(query,signal))
+        modelTag=tag
+        mode='semantic'
       }catch{
         signal.throwIfAborted()
-        reason='Embedding service unavailable'
+        queryVector=undefined
+        reason='Local embedding model unavailable'
       }
     }
     const results=[]
     for(const {embedding,model:tag,...m} of rows){
       const words=new Set((m.name+' '+m.note).toLowerCase().match(/[\p{L}\p{N}]+/gu)||[])
       const hits=[...terms].filter(t=>words.has(t)).length
-      const score=queryVector?JSON.parse(embedding).reduce((sum,x,i)=>sum+x*queryVector[i],0):hits
+      const score=queryVector?closest(indexed.get(m.name),queryVector):hits
       if(score>0)results.push({...m,score})
     }
-    return {mode,reason,items:results.sort((a,b)=>b.score-a.score).slice(0,limit)}
+    return {mode,reason,model:modelTag,items:results.sort((a,b)=>b.score-a.score).slice(0,limit)}
   }
   function handle(op,args,signal=new AbortController().signal){
     if(op==='memory_core')return {items:core()}

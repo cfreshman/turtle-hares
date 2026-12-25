@@ -4,9 +4,9 @@ AGENTS.md contains project instructions. The PC keeps two additional layers of u
 
 Core is a small set of durable facts, limited to 5,000 serialized characters. New desktop phone wakes receive coreMemory in read_local_task. The local router, chat and scheduled local tasks receive it at inference time. A separate desktop chat should call memory_core when entering this project. No automatic archive of ordinary browser conversations is created.
 
-Context is searchable on demand. Use concise notes, with a source such as a paired message ID or a dated decision. Never include secrets, raw repository files, private reasoning or entire transcripts. Save only information suitable for OpenAI embedding. A semantic search sends the search query and any uncached contextual note text to the OpenAI embeddings API. The PC retains normalized vectors locally. It does not send core notes, source labels or raw chats through this search path. Keyword mode stays local. Missing project credentials or an API failure produces a labeled keyword result, not a simulated semantic match.
+Context is searchable on demand. Use concise notes, with a source such as a paired message ID or a dated decision. Never include secrets, raw repository files, private reasoning or entire transcripts. Semantic memory search runs entirely on the PC with its installed quantized all-MiniLM-L6-v2 ONNX model (384 dimensions, CPU). It embeds all tokens in overlapping chunks and ranks by closest chunk similarity. Cached vectors are tagged with the exact model and tokenizer fingerprint and encoding version; old remote embeddings are replaced lazily. Query, note text, core memory, provenance and chats never leave the PC on this search path. Missing local weights or runtime failure produces a labeled keyword result, not a simulated semantic match. Use semantic:false for exact keyword search without loading the model.
 
-The controller accepts these MCP tools. In PowerShell, use stdin for JSON. Run from C:\dev\turtle-hares.
+The controller accepts these MCP tools. In PowerShell, use stdin for JSON. Run from the repository root.
 
 ```powershell
 node controller.cjs memory_core
@@ -15,7 +15,7 @@ node controller.cjs memory_list
 '{"query":"How does dictation signal readiness?"}' | node controller.cjs memory_search -
 ```
 
-Use memory_put with name, layer (core or context), note and source to save or replace an entry. Use memory_forget with its exact name to remove that row and cached embedding. The tool does not rewrite prior chat messages or historical task results. Only a dedicated project credential in .env.local is considered. This project never falls back to credentials belonging to another project. See the [OpenAI embedding endpoint](https://developers.openai.com/api/reference/resources/embeddings/methods/create).
+Use memory_put with name, layer (core or context), note and source to save or replace an entry. Use memory_forget with its exact name to remove that row and cached embedding. The tool does not rewrite prior chat messages or historical task results. Contextual memory needs no API key. Separate tool catalog discovery retains its existing optional project-specific embedding API, unchanged.
 
 ## Agent appearances
 
