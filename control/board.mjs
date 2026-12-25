@@ -5,7 +5,7 @@ import {createHash} from 'node:crypto'
 import {loadDesk} from '../messages/credentials.mjs'
 import {link} from '../messages/link.mjs'
 import {boardKey,packRow,unpackRows,claimChange,taskNotes,boardQuery,recommendGoalIntake,requireGoalSupport,verifyGoalReceipt} from '../messages/public/board-data.mjs'
-import {surveyTable,occupiedBounds} from '../messages/site/public/table-data.mjs'
+import {surveyTable,occupiedBounds,tableItem} from '../messages/site/public/table-data.mjs'
 import {readTableCatalog,tableView,saveTable,queryTable,saveTableMetadata} from '../messages/site/public/table-wire.mjs'
 const idPattern=/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i
 const stateFor={running:'doing',queued:'todo',waiting_for_research:'review',paused:'todo',failed:'review',needs_input:'review',awaiting_review:'review',completed:'done',answered:'done'}
@@ -175,11 +175,22 @@ async function exchange(context,{device,command,actor,noteAuthor}={},connection)
    if(!Number.isSafeInteger(base)||base<0||!item||!idPattern.test(item.id)||!idPattern.test(key))throw Error('Use a Table item ID, revision and retry key.')
    const catalog=await readTableCatalog(secret,post)
    const previous=base>0?catalog.items.find(n=>n.id===item.id):null
-   const table=item.table??previous?.table??'table'
-   if(!catalog.tables.some(t=>t.id===table))throw Error('Table not found.')
-   if(base>0&&previous?.revision!==base)throw Error('Refresh the Table item.')
-   const author=noteAuthor||'PC'
-   return saveTable(secret,post,{base,key,item:{...item,table,author:previous?.author||author,editedBy:author,revision:base+1}})
+   if(base>0&&previous?.revision!==base)throw Error('Refresh the Table item before editing.')
+   if(base===0&&(!Object.hasOwn(item,'table')||typeof item.table!=='string'))throw Error('Creating a Table item requires item.table: the exact ID from table-list (Main is table). Nothing was saved.')
+   if(base===0&&(!Object.hasOwn(item,'body')||typeof item.body!=='string'))throw Error('Creating a Table item requires explicit item.body. Notes need nonempty text; use an intentional empty string only for a supported title-only or attached item. Nothing was saved.')
+   const author=noteAuthor||'PC',merged={...previous,...item,author:previous?.author||author,editedBy:author,revision:base+1}
+   const table=merged.table
+   if(typeof table!=='string'||!catalog.tables.some(t=>t.id===table))throw Error('Table not found. Use its exact ID from table-list, not its name. Nothing was saved.')
+   if(merged.kind==='note'&&(base===0||Object.hasOwn(item,'body')||previous?.kind!=='note')&&!(typeof merged.body==='string'&&merged.body.trim())&&!(base>0&&merged.archived===true&&previous?.kind==='note'&&!previous.body.trim()))throw Error('Notes need nonempty body text. Nothing was saved.')
+   const candidate=tableItem(merged)
+   const receipt=await saveTable(secret,post,{base,key,item:candidate})
+   if(receipt?.ok!==true||receipt.revision!==candidate.revision)throw Error('Table write receipt was not confirmed; reread before retrying.')
+   // An acknowledged revision is not enough to claim the intended placement/content.
+   // A concurrent edit or failed read must not imply that a second write is needed.
+   let observed,reason;try{observed=(await readTableCatalog(secret,post)).items.find(n=>n.id===candidate.id)}catch{reason='Write acknowledged; readback unavailable. Reread before retrying.'}
+   const comparable=n=>{const {updated,...fields}=n;return JSON.stringify(tableItem(fields))}
+   const verified=!!observed&&observed.revision===candidate.revision&&comparable(observed)===comparable(candidate)
+   return {...receipt,id:candidate.id,table:candidate.table,bodyLength:candidate.body.length,preview:candidate.body.slice(0,300),verified,...(!verified?{reason:reason||'Write acknowledged; current item differs from this receipt. Reread before another edit.',...(observed?{currentRevision:observed.revision,currentTable:observed.table}:{})}:{})}
  }
  if(['claim','release'].includes(command?.op)){
    const packet=await claimChange(secret,command,command.op,command.name,command.key)

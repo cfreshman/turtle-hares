@@ -8,7 +8,7 @@ export const automationTools=[
  def('automation_table_list','List existing Table names, descriptions, IDs and bounds, paginated.',{offset:integer}),
  def('automation_table_read','Read/search a Table page, or open a full existing item by ID.',{table:string,id:string,search:string,offset:integer}),
  def('automation_table_survey','Survey existing landmarks and spatial bounds.',{table:string}),
- def('automation_table_save','Place or update one meaningful Table item with the current item revision. Archive stale material instead of destroying underlying data. A conflict means reread.',{base:integer,item:{type:'object',properties:{id:string,table:string,kind:{type:'string',enum:['note','image','document','reference','landmark']},title:string,body:string,x:number,y:number,z:number,width:number,height:number,color:string,asset:string,source:{type:'object',properties:{kind:{type:'string',enum:['chat','task','plan','artifact','document']},id:string},required:['kind','id']},archived:{type:'boolean'}},required:['id','kind','title','x','y','z','width','height'],additionalProperties:false}},['base','item']),
+ def('automation_table_save','Create a meaningful item with base 0, explicit item.table (exact table-list ID, Main is table), explicit item.body (nonempty for notes), and geometry. Edit with current base and item.id plus ONLY changed fields; omitted fields stay unchanged. Archive stale material with archived:true. Check returned table, revision, bodyLength and verified flag; conflict means reread.',{base:integer,item:{type:'object',properties:{id:string,table:string,kind:{type:'string',enum:['note','image','document','reference','landmark']},title:string,body:string,x:number,y:number,z:number,width:number,height:number,color:string,asset:string,source:{type:'object',properties:{kind:{type:'string',enum:['chat','task','plan','artifact','document']},id:string},required:['kind','id']},archived:{type:'boolean'}},required:['id'],additionalProperties:false}},['base','item']),
  def('automation_contribute','If there is something genuinely worthwhile, contribute one message to paired Chat as the current agent with visible automation provenance. Doing nothing is valid.',{body:string},['body'])
 ]
 export function automationTool(name){return automationTools.some(t=>t.function.name===name)}
@@ -24,7 +24,8 @@ export function createMaintenanceTools({active,workspace,recent,send,runId,actor
   if(readOps[name])return workspace({command:{...args,op:readOps[name]}})
   if(name==='automation_table_save'){
    const {item,base}=args
-   if(!Number.isSafeInteger(base)||base<0||!item||!['note','image','document','reference','landmark'].includes(item.kind)||typeof item.title!=='string'||!item.title.trim()||![item.x,item.y,item.z,item.width,item.height].every(Number.isFinite)||item.width<=0||item.height<=0)throw Error('Invalid Table item')
+   if(!Number.isSafeInteger(base)||base<0||!item||typeof item.id!=='string')throw Error('Invalid Table item');
+   if(base===0&&(!Object.hasOwn(item,'table')||typeof item.table!=='string'||!Object.hasOwn(item,'body')||typeof item.body!=='string'))throw Error('New Table items require explicit table ID and body. Nothing was saved.')
    if(!await active())throw Error('Automation is no longer active.')
    // Preserve host Table authorization and provenance; no direct DB mutation.
    return workspace({command:{op:'table-save',base,key:retryKey(runId,base,item),item},noteAuthor:actor+' · automation'})
