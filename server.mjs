@@ -27,6 +27,7 @@ import {createDesk} from './control/dispatch.mjs';
 import {linkTag,registerLink} from './control/desktop-link.mjs';
 import {receiverProbe,stopReceiver} from './control/receiver-launcher.mjs';
 import {loadStandingTalkAtStartup} from './control/standing-talk-config.mjs';
+import {createRestartWrapUp} from './control/restart-wrapup.mjs';
 const here=fileURLToPath(new URL('.', import.meta.url));
 const key=randomUUID();
 const files=new Map([
@@ -98,6 +99,7 @@ async function background(body,signal,send,project){
 }
 background.ready=()=>!active;
 const dataRoot=join(process.env.LOCALAPPDATA,'OrbitLocal');
+const restartWrapUp=createRestartWrapUp({folder:dataRoot,native:()=>phoneDesk.wrapUp(),pi:id=>mobile.wrapUpPi(id),unsupported:async()=>{const rows=await bridge({op:'agent_roster'},AbortSignal.timeout(8500));return rows.filter(r=>r.busy&&(r.key.startsWith('mac/')||r.key.startsWith('local/')||r.key==='dreamer')).map(r=>({agent:r.name,state:'unsupported',reason:'No verified cooperative steering path for this active runtime.'}))}});
 function modelState(){
   if(maintenance?.exclusive)return 'Local model comparison';
   const loaded=status().find(m=>m.loaded);
@@ -247,6 +249,7 @@ const server=http.createServer(async(req,res)=>{
         }
         try{
           const request=JSON.parse(text)
+          if(request.op==='restart_wrapup'){if(Object.keys(request).some(k=>!['op','requestId'].includes(k)))throw Error('Unexpected operator fields.');return json(res,await restartWrapUp(request.requestId))}
           if(request.op==='test_local_route'){
             if(request.example==='context'){
               if(active)throw Error('The local engine is busy.')

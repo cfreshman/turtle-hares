@@ -632,5 +632,5 @@ export function createDesk({db,read,write,mobile,models,core=()=>[],continuity,o
   // Only the local intake supplies the stored ID. A long local turn must
   // not hold up an independent desktop delivery.
   const intake=id=>handler&&ticket(id)?.target!=='local'?check(id):wake()
-  return {authorize,wake,intake,nativeAnswer:enqueue.nativeAnswer,turnStatus:enqueue.turnStatus,appTool:enqueue.appTool,pending,acknowledge,dismiss,finish,resumeLocal,restore:reconnect,reconnectUnsent,diagnose:enqueue.diagnose,handoffs,turns,handler,pool:enqueue.pool}
+  return {authorize,wake,intake,wrapUp:enqueue.wrapUp,nativeAnswer:enqueue.nativeAnswer,turnStatus:enqueue.turnStatus,appTool:enqueue.appTool,pending,acknowledge,dismiss,finish,resumeLocal,restore:reconnect,reconnectUnsent,diagnose:enqueue.diagnose,handoffs,turns,handler,pool:enqueue.pool}
 }

@@ -6,6 +6,7 @@ import {roleFor} from './roles.mjs'
 import {workerPool} from './workers.mjs'
 import {execFile} from 'node:child_process'
 import {withNativeChat} from './native-chat.mjs'
+import {RESTART_WRAP_UP} from './restart-wrapup.mjs'
 import {readFileSync,existsSync} from 'node:fs'
 import {join,win32} from 'node:path'
 import {promisify} from 'node:util'
@@ -83,6 +84,13 @@ export function desktopQueue({config=settings,locate=findApp,connect=withNativeC
   enqueue.hasPreflight=true
   enqueue.pool=workerPool({config,locate,connect,wake:wakeMessage,load:loadWorkers,save:saveWorkers})
   enqueue.primary=()=>activeId(config())
+  enqueue.wrapUp=async()=>{
+    const configured=config(),primary=activeId(configured),targets=new Map([[primary,{threadId:primary,actor:display(configured,primary,configured.coordinatorProfile?.model),role:'orchestrator'}]])
+    for(const p of enqueue.pool.profiles())if(!p.retired&&!targets.has(p.threadId))targets.set(p.threadId,{...p,actor:workerName(p),role:'worker'})
+    const exe=await locate(configured.executable),results=[]
+    for(const p of targets.values()){if(!validID(p.threadId)||p.threadId===configured.transportId)continue;let attempted=false;try{const result=await connect(exe,{...configured,threadId:p.threadId,activeOnly:false,autoThreadIds:[]},async chat=>{if(chat.threadId!==p.threadId||p.model&&p.model!==chat.model)return {agent:p.actor||'Desktop',state:'unavailable'};if(chat.status!=='active')return {agent:p.actor||display(configured,chat.threadId,chat.model),state:chat.status==='idle'||chat.status==='notLoaded'?'idle':'unavailable'};attempted=true;await deliver(chat,RESTART_WRAP_UP,p.role);return {agent:p.actor||display(configured,chat.threadId,chat.model),state:'delivered'} });if(result)results.push(result)}catch{results.push({agent:p.actor||'Desktop',state:attempted?'uncertain':'unavailable'})}}
+    return results
+  }
   enqueue.nativeAnswer=async(job)=>{
     const w=job.desktop?.worker,setup=config()
     if(!w?.nativeAnswer||!validID(w.turnId)||!enqueue.pool.registered(w.threadId,w.model)||w.threadId===setup.transportId)return

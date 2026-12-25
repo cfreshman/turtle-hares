@@ -1189,7 +1189,7 @@ const api=(name,body={},signal)=>realtime.ready()&&realtime.supports(name)?
     automationSeal:payload=>{must(registered&&!rotating&&!stopped&&peer?.code&&keys,'Pairing unavailable.');return keys.seal({kind:'automation-definition',body:JSON.stringify(payload)})},
     currentDevice:()=>registered&&!rotating?peer?.code:undefined,
     agentAliases:device=>profiles.aliases(device),agentProfileCatalog:(rows,key)=>profiles.catalog(rows,key),
-    piAgent:key=>piAgents.profile(key),piRows:()=>piAgents.rows(),runPi:id=>piAgents.run(id),dispatchPi:(...args)=>piAgents.dispatch(...args),startPiAutomation:(...args)=>piAgents.startAutomation(...args),piAutomationActive:(...args)=>piAgents.automationActive(...args),
+    piAgent:key=>piAgents.profile(key),piRows:()=>piAgents.rows(),wrapUpPi:id=>piAgents.wrapUp(id),runPi:id=>piAgents.run(id),dispatchPi:(...args)=>piAgents.dispatch(...args),startPiAutomation:(...args)=>piAgents.startAutomation(...args),piAutomationActive:(...args)=>piAgents.automationActive(...args),
     recoverPi:(...args)=>piAgents.recover(...args),
     piDiagnostic:(id,device)=>piAgents.diagnostic(id,device),
     owns:device=>!!(device&&registered&&!rotating&&peer?.code===device),

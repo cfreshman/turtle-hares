@@ -9,6 +9,7 @@ import {createLocalPiRuntime,isLocalPiProfile,isMacPiProfile,validPiProvider} fr
 import {stationLocalStream} from '../control/station-local-stream.mjs'
 import {publicPiActivity,observePublicPiRuntime} from './pi-public-activity.mjs'
 import {runPiMaintenance} from './pi-automation.mjs'
+import {RESTART_WRAP_UP} from '../control/restart-wrapup.mjs'
 import {safePiFailure,classifyPiFailure} from '../control/chat-diagnostics.mjs'
 import {recordPiUsage} from '../control/settings-health.mjs'
 import {sealPiTranscript,openPiTranscript} from './pi-native-storage.mjs'
@@ -367,7 +368,7 @@ export function piAgentChat({db,identity,send,readImages,activity,work,leaseLoca
                if(pending!==operation.steerAdmissions)continue;
                const item=operation.steering[steerIndex++];
                if(!item){operation.steeringOpen=false;break;}
-               settled=await pilot.adapter.wait(item.job,item.sub);
+               if(item.operator){try{const advisory=await pilot.adapter.waitWrapUp(item.sub);if(advisory?.answer)settled=advisory}catch{controller.signal.throwIfAborted();/* Advisory failure must not replace the already settled user job. */}}else settled=await pilot.adapter.wait(item.job,item.sub);
              }
              const afterUsage=await pilot.adapter.usage().catch(()=>null);
              result={answer:settled.answer,usage:beforeUsage&&afterUsage?durableUsage(beforeUsage,afterUsage,p):undefined};
@@ -452,6 +453,7 @@ export function piAgentChat({db,identity,send,readImages,activity,work,leaseLoca
    const lock=lockFor(owner,p.id);
    if(active.has(lock))throw Error('Local engine busy.');
    const controller=new AbortController(),operation={controller,owner,automation:true,runId:run.id};
+   let registerWrapUp;operation.wrapReady=new Promise(resolve=>{registerWrapUp=resolve});
    const currentRun=()=>valid(owner)&&!controller.signal.aborted&&active.get(lock)===operation&&eligible();
    active.set(lock,operation);
    let releaseReady,rejectReady;const ready=new Promise((res,rej)=>{releaseReady=res;rejectReady=rej});
@@ -467,7 +469,7 @@ export function piAgentChat({db,identity,send,readImages,activity,work,leaseLoca
        operation.localRuntime=await loadLocalRuntime(operation.localLease);
        const runtime=observed(operation.localRuntime.runtime||operation.localRuntime,p,operation),pi=operation.localRuntime.pi;
        stage='start-turn';
-       const result=await runMaintenance({profile:p,owner,db,runtime,pi,run,instruction,active:currentRun,signal:controller.signal,observe});
+       const result=await runMaintenance({profile:p,owner,db,runtime,pi,run,instruction,active:currentRun,signal:controller.signal,observe,registerWrapUp});
        operation.station?.final(result.answer);completed=true;onEnd('completed',result.answer);
      }catch(error){
        if(!started)rejectReady(error);
@@ -479,7 +481,7 @@ export function piAgentChat({db,identity,send,readImages,activity,work,leaseLoca
          onEnd('failed',undefined,failure);
        }
      }
-     finally{try{await operation.localRuntime?.runtime?.dispose?.()}catch{}try{await endPublic(operation,completed?'completed':controller.signal.aborted?'cancelled':'failed')}catch{}finally{operation.localLease?.close();active.delete(lock)}}
+     finally{registerWrapUp(null);try{await operation.localRuntime?.runtime?.dispose?.()}catch{}try{await endPublic(operation,completed?'completed':controller.signal.aborted?'cancelled':'failed')}catch{}finally{operation.localLease?.close();active.delete(lock)}}
    })();
    await ready;return {accepted:true};
  }
@@ -518,6 +520,16 @@ export function piAgentChat({db,identity,send,readImages,activity,work,leaseLoca
    })
    return target
  }
+ async function wrapUp(requestId){
+   const owner=current(),profiles=await loadProfiles();ensure(owner);const results=[];
+   for(const [lock,operation] of active){if(!lock.startsWith(owner.device+'/'))continue;const p=profiles.find(x=>lock===lockFor(owner,x.id));if(!p){results.push(Promise.resolve({agent:'Pi profile',state:'unavailable'}));continue}
+    const currentRun=()=>valid(owner)&&active.get(lock)===operation&&!operation.controller.signal.aborted;
+    if(!operation.wrapUp){operation.wrapUp=(async()=>{if(!currentRun())return 'ended';if(operation.automation){const hook=await operation.wrapReady;if(!hook||!currentRun())return 'ended';return hook(requestId)}
+      await operation.ready.catch(()=>{});if(!currentRun())return 'ended';if(p.runtime==='durable'){if(!operation.durable||!operation.steerAdmissions||!operation.steeringOpen)return 'ended';const next=operation.steerAdmissions.then(async()=>{if(!currentRun()||!operation.steeringOpen||!operation.durable)return 'ended';const sub=await operation.durable.adapter.submitWrapUp(requestId);if(sub?.unadmitted==='conversation-idle')return 'ended';operation.steering.push({operator:true,sub});return 'delivered'});operation.steerAdmissions=next.catch(()=>{});return next}
+      if(!operation.session?.isStreaming)return 'ended';if(typeof operation.session.steer!=='function')return 'unsupported';const disposition=await operation.session.steer(RESTART_WRAP_UP);return ['queued','handled'].includes(disposition)?'delivered':'uncertain'
+    })().catch(()=> 'uncertain')};results.push(operation.wrapUp.then(state=>({agent:p.name,state})))}
+   return Promise.all(results)
+ }
  function stopNamed(key,text,device,expected){
    // Existing deterministic stop vocabulary; never create or prompt a session.
    if(typeof key!=='string'||!key.startsWith('pi/')||typeof text!=='string'||!stopRequest(text.trim()))return false
@@ -546,5 +558,5 @@ export function piAgentChat({db,identity,send,readImages,activity,work,leaseLoca
    return {state:turn?.state||'unknown',...(failure?{failure:safePiFailure(failure.stage,failure.status,failure.at,failure)}:{})}
  }
  function automationActive(runId,profileId,ownerId){try{const owner=current(),o=active.get(lockFor(owner,profileId));return owner.device===ownerId&&o?.automation===true&&o.runId===runId&&!o.controller.signal.aborted}catch{return false}}
- return {rows,profile,run,dispatch,recover,stop,diagnostic,stopNamed,startAutomation,automationActive,readPublic}
+ return {rows,profile,run,dispatch,recover,stop,diagnostic,stopNamed,wrapUp,startAutomation,automationActive,readPublic}
 }

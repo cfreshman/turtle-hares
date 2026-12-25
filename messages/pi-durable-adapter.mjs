@@ -1,3 +1,4 @@
+import {RESTART_WRAP_UP} from '../control/restart-wrapup.mjs'
 // Production lifecycle boundary for the Pi Durable SDK. Not selected until
 // existing paired tool pipeline and journal reconciliation are verified.
 import {sealPiTranscript,openPiTranscript} from './pi-native-storage.mjs';
@@ -91,12 +92,19 @@ export async function openPairedDurable({sdk,context,pi,runtime,profile,db,owner
      throw error;
    }
  }
+ async function submitWrapUp(requestId){
+   check();if(closed||!uuid(requestId))throw Error('Invalid operator request.');
+   try{return await root.submit({type:'input',content:RESTART_WRAP_UP,requestId,whenBusy:'steer',whenIdle:'reject'},context)}catch(error){if(sdk.ConversationIdle&&error instanceof sdk.ConversationIdle)return {unadmitted:'conversation-idle'};throw error}
+ }
+ async function waitWrapUp(submission){check();if(closed)throw Error('Durable conversation closed.');return commitSubmission(submission)}
  async function wait(job,submission){
-   await ensureJob(job);
+   await ensureJob(job);return commitSubmission(submission)
+ }
+ async function commitSubmission(submission){
    const settled=await submission.wait(context);check();
    if(settled.status!=='done'||settled.type!=='input')throw Error('Durable request did not finish.');
    const entry=await root.commit(tx=>tx.entry(sdk.AssistantEntry,settled.answer),context);
    return {answer:entry?.model?.[0]?.content?.filter(block=>block.type==='text').map(block=>block.text).join('\n').trim(),settled};
  }
- return {submit,wait,usage:()=>harness.usage(context),async abort(){check();return root.abort(context)},async close(){if(!closed){closed=true;await harness.close(context)}}};
+ return {submit,wait,submitWrapUp,waitWrapUp,usage:()=>harness.usage(context),async abort(){check();return root.abort(context)},async close(){if(!closed){closed=true;await harness.close(context)}}};
 }
