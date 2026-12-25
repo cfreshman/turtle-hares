@@ -72,7 +72,7 @@ function glimmerWrap(text){
  for(const c of Array.from(text)){if(c==='\n'){rows.push(row);row='';continue}if(row&&ctx.measureText(row+c).width>width){rows.push(row);row=''}row+=c}if(row)rows.push(row);probe.remove();return rows;
 }
 function renderGlimmer(){
- const now=Date.now();for(const [id,at] of glimmerSeen)if(now-at>=660000)glimmerSeen.delete(id);for(const [id,e] of glimmerEvents)if(now-e.at>=600000){e.el.remove();glimmerEvents.delete(id)}
+ const now=Date.now();for(const [id,at] of glimmerSeen)if(now-at>=1860000)glimmerSeen.delete(id);for(const [id,e] of glimmerEvents)if(now-e.at>=1800000){e.el.remove();glimmerEvents.delete(id)}
  const rows=[...glimmerEvents.values()];for(const e of rows)e.el.hidden=false;
  if(rows.length||glimmerThinking){glimmerConsole.hidden=false;const sample=rows[0]?.el||glimmerThinking;const rowHeight=sample.getBoundingClientRect().height||parseFloat(getComputedStyle(sample).lineHeight)||20;const capacity=Math.max(1,Math.floor(glimmerLines.clientHeight/rowHeight));for(const e of rows.slice(0,Math.max(0,rows.length-capacity))){e.el.remove();glimmerEvents.delete(e.id)}if(glimmerThinking&&glimmerEvents.size>=capacity)glimmerEvents.values().next().value.el.hidden=true}
  while(glimmerSourceText.size>160)glimmerSourceText.delete(glimmerSourceText.keys().next().value);while(glimmerSeen.size>1000)glimmerSeen.delete(glimmerSeen.keys().next().value);glimmerConsole.hidden=glimmerEvents.size===0&&!glimmerThinking;
@@ -80,7 +80,7 @@ function renderGlimmer(){
 // Join consecutive public-output chunks; producer chunk boundaries are not line breaks.
 const glimmerInitialPhases=new Map();
 function glimmerLogicalEvents(value,now){const groups=[],run=glimmerRun||'initial';let init=glimmerInitialPhases.get(run),initGroup=null,thinking=false,separated=false;for(const e of (Array.isArray(value.events)?value.events:[]).slice(-40)){
- if(!e||typeof e.id!=='string'||!['output','tool','status'].includes(e.kind)||typeof e.text!=='string'||!Number.isFinite(e.at)||e.at>now+5000||now-e.at>=600000)continue;
+ if(!e||typeof e.id!=='string'||!['output','tool','status'].includes(e.kind)||typeof e.text!=='string'||!Number.isFinite(e.at)||e.at>now+5000||now-e.at>=1800000)continue;
  const text=e.text.slice(0,240),phase=e.kind==='status'?text.trim().replace(/\.$/,''):'';
  // The exact public status is transient; never add it to the durable-looking lines.
  thinking=phase==='Thinking';
@@ -171,6 +171,14 @@ function displayProviderUsage(p){
  $('ai-usage-status').textContent=last?(Date.now()-last>300000?'Stale · '+ago(last):'*Partial · '+ago(last)):'Balances unavailable'
  $('ai-usage-status').title='Provider status only. No hard cutoff. Missing provider data shown as —.'
 }
+function projectedSignals(d){
+ const rows=d.series?.value?.rows||[],rp=highest(rows,'ram'),vp=highest(rows,'vram'),signals=[],seen=new Set();
+ if(rp&&rp.ram>=85)signals.push({at:rp.at,title:'RAM reached '+rp.ram+'%',detail:'Measured resource history',level:'warning'});
+ if(vp&&vp.vram>=90)signals.push({at:vp.at,title:'VRAM reached '+vp.vram+'%',detail:'Measured resource history',level:'warning'});
+ const authored=(Array.isArray(d.stationSignals)?d.stationSignals:[]).filter(e=>e&&Number.isSafeInteger(e.id)&&e.id>0&&Number.isSafeInteger(e.at)&&e.at>0&&typeof e.actor==='string'&&e.actor.trim()&&typeof e.text==='string'&&e.text.trim()).sort((a,b)=>b.at-a.at||b.id-a.id);
+ for(const e of authored){if(seen.has(e.id))continue;seen.add(e.id);signals.push({id:e.id,at:e.at,title:e.actor+' signals:',detail:e.text,level:'neutral'});if(seen.size>=100)break}
+ return signals.sort((a,b)=>b.at-a.at||(b.id||0)-(a.id||0));
+}
 function displayCharts(d){
  const vals=currentMetrics(d),m=d.machine?.value,g=d.gpu?.value;txt('cpu',fmt(vals.cpu));txt('ram',fmt(vals.ram));txt('gpu',fmt(vals.gpu));txt('vram',fmt(vals.vram));ram.classList.toggle('metric-alert',fresh(d.machine,10000)&&Number.isFinite(vals.ram)&&vals.ram>=90);vram.classList.toggle('metric-alert',fresh(d.gpu,15000)&&Number.isFinite(vals.vram)&&vals.vram>=90);
  const rows=d.series?.value?.rows||[],last=d.series?.value?.latest||0;
@@ -187,8 +195,7 @@ function displayCharts(d){
  txt('ram-peak',rp?'RAM hist. peak '+rp.ram+'%':'RAM peak —');txt('vram-peak',vp?'VRAM hist. peak '+vp.vram+'%':'VRAM peak —');
  txt('cpu-detail',m?(fresh(d.machine,10000)?'LIVE · ':'LAST '+ago(d.machine.at)+' · ')+m.logical+' threads · '+(m.ramUsed/2**30).toFixed(1)+' / '+(m.ramTotal/2**30).toFixed(1)+' GiB':'CPU / RAM unavailable');
  txt('gpu-detail',g?(fresh(d.gpu,15000)?'LIVE · ':'LAST '+ago(d.gpu.at)+' · ')+g.name.replace('NVIDIA GeForce ','')+' · '+fmt(g.temp)+'°C · '+(g.used/1024).toFixed(1)+' GiB VRAM':'GPU unavailable');
- const historyEvents=[];if(rp&&rp.ram>=85)historyEvents.push({at:rp.at,title:'RAM reached '+rp.ram+'%',detail:'Measured resource history',level:'warning'});if(vp&&vp.vram>=90)historyEvents.push({at:vp.at,title:'VRAM reached '+vp.vram+'%',detail:'Measured resource history',level:'warning'});
- const source=[...(d.events||[]),...historyEvents].filter(e=>!['Local queue observed','Artwork indexed','Gallery frame changed'].includes(e.title)).sort((a,b)=>b.at-a.at).slice(0,6);
+ const source=projectedSignals(d);
  const list=$('events');list.replaceChildren(...source.slice(0,5).map(e=>{let row=document.createElement('div');row.className='event '+(e.level||'neutral');let t=document.createElement('time');t.textContent=ttime(e.at);let title=document.createElement('strong');title.textContent=e.title;let detail=document.createElement('span');detail.textContent=e.detail;row.append(t,title,detail);return row}))
  if(m){txt('host',m.host.toUpperCase());let hours=Math.floor(m.uptime/3600),days=Math.floor(hours/24);txt('uptime',(days?days+'d ':'')+(hours%24)+'h')}
  for(const l of ['C','D','E']){
@@ -287,7 +294,7 @@ function openDetail(kind,trigger){
  }else if(kind==='signals'){
    heading.textContent='Local diagnostics';const w=d.work?.value,b=d.board?.value;if(w){for(const [label,key] of [['Awaiting input','needs_input'],['Failed','failed'],['Running','running'],['Queued','queued'],['Awaiting review','awaiting_review'],['Interrupted','interrupted']])line(label,String(w.counts[key]||0));if(w.attention?.length)line('Oldest attention update',ago(w.attention[0].updated),'Timestamp of recorded status; not a claim that work is stuck.');line('Local source',ago(d.work.at))}else note('Local queue status unavailable.');if(b){if(b.oldest)line('Oldest open board item',b.oldest.title,({todo:'To do',doing:'In progress',review:'Review'}[b.oldest.state]||'Open')+' / Updated '+ago(b.oldest.updated));line('Board working / review',b.counts.doing+' / '+b.counts.review,'Authorized board snapshot · '+ago(d.board.at))}note('No task bodies, chat, or dispatch controls are included.')
  }else if(kind==='events'){
-   heading.textContent='Station signal history';note('Observed changes since this Station session started, not reconstructed chat.');for(const e of (d.events||[]).filter(e=>!["Artwork indexed","Gallery frame changed"].includes(e.title)))line(ttime(e.at)+' · '+e.title,e.detail)
+   heading.textContent='Station signal history';note('Important agent-authored signals and measured resource warnings.');for(const e of projectedSignals(d))line(ttime(e.at)+' · '+e.title,e.detail)
  }else if(kind==='ambient'){
    heading.textContent='Visual output';const p=d.preview?.value;if(p){line('Current gallery model',p.generator,p.online?'Generator available':'Generator unavailable; displaying retained frame');line('Displayed at',ttime(p.displayedAt));line('Preview last observed',ago(p.observedAt),'Exact hash-verified frame from the current Mac gallery.');line('Frame',p.id.slice(0,8))}else note('Actual gallery preview unavailable; archived image may be shown as a labelled fallback.');
    if(d.media?.value){line('Playback',d.media.value.state,'Rain read-only metadata · '+ago(d.media.at));line('Visual response','Numeric features only','No audio recorded or transferred.')}
@@ -413,7 +420,7 @@ function pulseTile(selector,level='good'){
  tile.classList.add(level==='warning'?'edge-pulse-warning':'edge-pulse-good');
 }
 function observeSignals(rows){
- for(const e of rows.filter(e=>!["Artwork indexed","Gallery frame changed"].includes(e.title))){const k=e.at+'|'+e.title+'|'+e.detail;if(seenSignals.has(k))continue;seenSignals.add(k);if(signalInitialized&&e.at>=stationStart){pulseTile('.event-panel',e.level==='warning'?'warning':'good');if(e.title==='Artwork indexed')pulseTile('.storage-panel');else if(e.title==='Gallery frame changed')pulseTile('#art-frame');else if(e.title==='Board lanes changed')pulseTile('.signal-panel');else if(e.title==='Local queue changed')pulseTile('.agents-panel',e.level==='warning'?'warning':'good')}}
+ for(const e of rows){const k=e.at+'|'+e.title+'|'+e.detail;if(seenSignals.has(k))continue;seenSignals.add(k);if(signalInitialized&&e.at>=stationStart)pulseTile('.event-panel',e.level==='warning'?'warning':'good')}
  signalInitialized=true;if(seenSignals.size>1000)seenSignals.clear();
 }
 let currentMessage=null,messageSignature='',messageHeight=0;

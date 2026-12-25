@@ -169,7 +169,7 @@ async function start(model,ctx,signal,send,slots=1){
     '--kv-ssd','--kv-ram-mib','128','--kv-ssd-dir',cache]:model.args;
   const args=['-m',model.paths[0],'--alias',model.id,'--host','127.0.0.1','--port',String(port),
     '--offline','--no-webui','--no-mmproj','--no-warmup','--jinja',...(glimmer?['--reasoning-effort','low']:['--reasoning-format','deepseek']),
-    '-np',String(slots),'-c',String(ctx*slots),'-t',glimmer?'4':'6','-tb',glimmer?'4':'6','-b',glimmer?'64':'256','-ub',glimmer||long?'32':model.worker&&ctx>=65536?'64':'128','-fa','on',
+    '-np',String(slots),'-c',String(ctx*slots),'-t','6','-tb','6','-b',glimmer?'128':'256','-ub',glimmer?'64':long?'32':model.worker&&ctx>=65536?'64':'128','-fa','on',
     '-ctk',precision,'-ctv',precision,'--load-mode','mmap','--cache-ram','0','--ctx-checkpoints',glimmer||long?'0':'2',
     '--no-context-shift',...tuning];
   const cuda13=join(root,'prism');

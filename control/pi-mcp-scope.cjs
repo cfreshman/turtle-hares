@@ -2,7 +2,7 @@
 // Names below are existing bridge operation names, not MCP tool names;
 // aliases automatically share the exact same scope. This grants nothing.
 const scopes=Object.freeze({
-  kiosk_artwork_instructions:'job',kiosk_publish_artwork:'job',automation_manage:'job',station_message:'job',station_report:'job',timer_create:'job',alarm_create:'job',timer_list:'job',timer_cancel:'job',timer_rename:'job',timer_sound:'job',talk:'job',
+  kiosk_artwork_instructions:'job',kiosk_publish_artwork:'job',automation_manage:'job',station_message:'job',station_report:'job',station_signal:'job',timer_create:'job',alarm_create:'job',timer_list:'job',timer_cancel:'job',timer_rename:'job',timer_sound:'job',talk:'job',
   lights_status:'job',lights_set:'job',lights_spectrum:'job',
   spotify_now_playing:'job',spotify_status:'job',spotify_control:'job',music_status:'job',music_control:'job',
   public_api_research:'job',public_api_image:'job',public_api_analyze:'job',
