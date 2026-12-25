@@ -37,9 +37,11 @@ try{
  })
  await page.goto('https://station.test/')
  assert.equal(reads,0,'Map is lazy')
+ async function checkIcons(active){const states=await page.evaluate(()=>[...document.querySelectorAll('.station-view-switch button')].map(b=>({id:b.id,selected:b.getAttribute('aria-pressed')==='true',fill:getComputedStyle(b.querySelector('.station-icon-filled')).display,outline:getComputedStyle(b.querySelector('.station-icon-outline')).display,background:getComputedStyle(b).backgroundColor})));for(const b of states){assert.equal(b.selected,b.id===active);assert.equal(b.fill!=='none',b.selected);assert.equal(b.outline!=='none',!b.selected);assert.equal(b.background,'rgba(0, 0, 0, 0)')}}
+ await checkIcons('station-eye')
  await page.getByRole('button',{name:'Main table'}).click()
  await page.waitForFunction(n=>document.querySelectorAll('.tableObject').length===n,snapshot.items.length)
- assert.equal(reads,1);assert(await page.locator('.station-main-view').isVisible());assert(!(await page.locator('.body-grid').isVisible()))
+ assert.equal(reads,1);await checkIcons('station-map');assert(await page.locator('.station-main-view').isVisible());assert(!(await page.locator('.body-grid').isVisible()))
  let geometry=await page.evaluate(()=>{
   const bounds=n=>({x:n.x,y:n.y,w:n.width,h:n.height})
   const viewport=document.querySelector('.tableViewport').getBoundingClientRect()
@@ -64,7 +66,7 @@ try{
  assert.equal(await page.getByRole('button',{name:'Attach to chat'}).count(),0)
  await page.getByRole('button',{name:'Close item'}).click()
  await page.getByRole('button',{name:'Live dashboard'}).click()
- assert(await page.locator('.body-grid').isVisible())
+ await checkIcons('station-eye');assert(await page.locator('.body-grid').isVisible())
  assert(!(await page.locator('.station-main-view').isVisible()))
  assert.deepEqual(errors,[])
  console.log('PASS desktop actual Station source; '+snapshot.items.length+' map objects, '+geometry.zoom+' initial zoom, all within viewport, no clipped titles; lazy fetch, search/open/zoom, return to dashboard')

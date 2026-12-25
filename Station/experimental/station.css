@@ -813,13 +813,15 @@ html[data-crt="off"][data-crt-progress]::after{
 .agent-overflow{display:flex;align-items:center;justify-content:center;min-width:0;color:var(--muted);font:650 22px/1.1 var(--sans);white-space:nowrap}
 @media(min-width:1800px) and (min-height:1040px){.agent-overflow{font-size:29px}}
 
-/* Station view switch. Official Phosphor regular Eye and MapTrifold paths
+/* Station view switch. Official Phosphor regular/filled Eye and MapTrifold paths
    (MIT, public/vendor/phosphor-LICENSE.txt) in index.html. */
 .station-view-switch{display:flex;align-items:center;gap:4px;flex:none;margin-left:2px}
 .station-view-switch button{display:grid;place-items:center;border:0;border-radius:5px;background:transparent;color:var(--dim);width:42px;height:42px;padding:9px;cursor:pointer}
 .station-view-switch button svg{width:100%;height:100%}
-.station-view-switch button[aria-pressed="true"]{color:#080b0c;background:var(--gold)}
-.station-view-switch button:hover:not([aria-pressed="true"]){background:#ffffff16;color:var(--ink)}
+.station-view-switch button[aria-pressed="true"]{color:var(--ink)}
+.station-view-switch .station-icon-filled,.station-view-switch button[aria-pressed="true"] .station-icon-outline{display:none}
+.station-view-switch button[aria-pressed="true"] .station-icon-filled{display:block}
+.station-view-switch button:hover{color:var(--ink)}
 .station-view-switch button:focus-visible{outline:2px solid var(--gold);outline-offset:2px}
 .station-main-view{display:flex;grid-row:2;min-height:0;min-width:0;overflow:hidden;background:#000;padding:10px;border-radius:6px;flex:1}
 .station-main-view #station-main-host{display:flex;flex:1;min-width:0;min-height:0;overflow:hidden;border-radius:3px}
