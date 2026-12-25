@@ -1,6 +1,7 @@
 // Production lifecycle boundary for the Pi Durable SDK. Not selected until
 // existing paired tool pipeline and journal reconciliation are verified.
 import {sealPiTranscript,openPiTranscript} from './pi-native-storage.mjs';
+import {validPiProvider,isLocalPiProfile,localCompaction} from './pi-local-provider.mjs';
 
 export function encryptedStorageClass(MemoryStorage){
  return class EncryptedDurableStorage extends MemoryStorage{
@@ -56,7 +57,7 @@ const uuid=id=>typeof id==='string'&&/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{1
  * a writable harness; an incomplete migration is not permission to resume.
  */
 export async function openPairedDurable({sdk,context,pi,runtime,profile,db,owner,conversation,manager,binding,isCurrent,authorizeJob,reconcile}){
- if(!sdk?.Harness||!sdk.MemoryStorage||!sdk.AssistantEntry||!context||!uuid(profile?.id)||profile.provider!=='openrouter'||!binding?.registry||binding.verifiedExistingPipeline!==true||typeof authorizeJob!=='function'||typeof reconcile!=='function'||typeof isCurrent!=='function')throw Error('Durable existing-tool and pairing integration is not verified.');
+ if(!sdk?.Harness||!sdk.MemoryStorage||!sdk.AssistantEntry||!context||!uuid(profile?.id)||!validPiProvider(profile)||!binding?.registry||binding.verifiedExistingPipeline!==true||typeof authorizeJob!=='function'||typeof reconcile!=='function'||typeof isCurrent!=='function')throw Error('Durable existing-tool and pairing integration is not verified.');
  const check=()=>{if(!isCurrent())throw Error('Pairing changed.')};check();
  if(!runtime.getModel(profile.provider,profile.model))throw Error('Configured model unavailable.');
  const Storage=encryptedStorageClass(sdk.MemoryStorage);
@@ -64,7 +65,8 @@ export async function openPairedDurable({sdk,context,pi,runtime,profile,db,owner
  // Must be validated by caller before SDK opening, because submit/wait starts scheduling.
  if(await reconcile({device:owner.device,conversation,storage})!==true)throw Error('Unreconciled Durable jobs; no model or tool started.');
  check();
- const harness=await sdk.Harness.open(storage,{models:runtime,registry:binding.registry},context);
+ const settings=isLocalPiProfile(profile)?{compaction:localCompaction(runtime.getModel(profile.provider,profile.model).contextWindow)}:undefined;
+ const harness=await sdk.Harness.open(storage,{models:runtime,registry:binding.registry,...(settings?{settings}:{})},context);
  let root;
  try{
    const thinkingLevel=profile.thinking||'off';
@@ -84,7 +86,10 @@ export async function openPairedDurable({sdk,context,pi,runtime,profile,db,owner
    if(typeof prompt!=='string'||!prompt.trim()||!Array.isArray(images))throw Error('Invalid paired input.');
    // Use normalized images originating only in the authenticated attachment loader.
    const content=images.length?[{type:'text',text:prompt},...images.map(image=>{if(!image?.data||!['image/jpeg','image/png','image/webp','image/gif'].includes(image.mimeType))throw Error('Invalid paired image.');return {type:'image',data:image.data,mimeType:image.mimeType}})]:prompt;
-   return root.submit({type:'input',content,requestId:job.id,whenBusy:steer?'steer':'reject',...(steer?{whenIdle:'reject'}:{})},context);
+   try{return await root.submit({type:'input',content,requestId:job.id,whenBusy:steer?'steer':'reject',...(steer?{whenIdle:'reject'}:{})},context)}catch(error){
+     if(steer&&sdk.ConversationIdle&&error instanceof sdk.ConversationIdle)return {unadmitted:'conversation-idle'};
+     throw error;
+   }
  }
  async function wait(job,submission){
    await ensureJob(job);

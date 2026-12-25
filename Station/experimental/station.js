@@ -19,10 +19,19 @@ function renderGlimmer(){
  while(glimmerSourceText.size>160)glimmerSourceText.delete(glimmerSourceText.keys().next().value);while(glimmerSeen.size>1000)glimmerSeen.delete(glimmerSeen.keys().next().value);glimmerConsole.hidden=glimmerEvents.size===0;
 }
 // Join consecutive public-output chunks; producer chunk boundaries are not line breaks.
-function glimmerLogicalEvents(value,now){const groups=[];for(const e of (Array.isArray(value.events)?value.events:[]).slice(-40)){
+const glimmerInitialPhases=new Map();
+function glimmerLogicalEvents(value,now){const groups=[],run=glimmerRun||'initial';let init=glimmerInitialPhases.get(run),initGroup=null;for(const e of (Array.isArray(value.events)?value.events:[]).slice(-40)){
  if(!e||typeof e.id!=='string'||!['output','tool','status'].includes(e.kind)||typeof e.text!=='string'||!Number.isFinite(e.at)||e.at>now+5000||now-e.at>=600000)continue;
- const text=e.text.slice(0,240),last=groups.at(-1);if(e.kind==='output'&&last?.kind==='output'){last.text+=text;last.at=Math.max(last.at,e.at)}else groups.push({...e,text});
- }return groups}
+ const text=e.text.slice(0,240),phase=e.kind==='status'?text.trim().replace(/\.$/,''):'';
+ if(phase==='Writing')continue;
+ if(['Starting','Reading prompt','Thinking'].includes(phase)){
+   if(!init){init={parts:[],at:e.at};glimmerInitialPhases.set(run,init)}
+   if(!init.parts.includes(phase)){init.parts.push(phase);init.at=Math.max(init.at,e.at)}
+   if(!initGroup){initGroup={id:'initial-status',kind:'status',at:init.at,text:''};groups.push(initGroup)}
+   initGroup.text=init.parts.map(p=>p+'.').join(' ');initGroup.at=init.at;continue;
+ }
+ const last=groups.at(-1);if(e.kind==='output'&&last?.kind==='output'){last.text+=text;last.at=Math.max(last.at,e.at)}else groups.push({...e,text:phase==='Finished'?'Finished.':text});
+ }while(glimmerInitialPhases.size>40)glimmerInitialPhases.delete(glimmerInitialPhases.keys().next().value);return groups}
 async function pollGlimmer(){
  if(glimmerBusy)return;glimmerBusy=true;try{const response=await fetch('/api/glimmer',{cache:'no-store',signal:AbortSignal.timeout(1500)});if(!response.ok)return;const value=await response.json();const now=Date.now();if(typeof value.run==='string')glimmerRun=value.run;for(const e of glimmerLogicalEvents(value,now)){const sourceId=(glimmerRun||'initial')+':'+e.id,text=e.text;if(glimmerSourceText.get(sourceId)===text)continue;glimmerSourceText.set(sourceId,text);const parts=glimmerWrap(text);for(const [i,part] of parts.entries()){const id=sourceId+':'+i,existing=glimmerEvents.get(id);if(existing){if(existing.el.textContent!==part){existing.el.textContent=part;existing.at=e.at;glimmerSeen.set(id,e.at)}continue}if(glimmerSeen.has(id))continue;
  const el=document.createElement('div');el.className='glimmer-line';el.dataset.kind=e.kind;el.textContent=part;glimmerLines.append(el);glimmerSeen.set(id,e.at);glimmerEvents.set(id,{id,at:e.at,el});}

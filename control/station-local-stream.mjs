@@ -46,7 +46,7 @@ export function stationLocalStream({path=location,modelId='glimmer',clock=Date.n
  }
  function status(text){if(text!==lastStage){lastStage=text;emit('status',text)}}
  return {
-  begin(job){if(job.model!==modelId||job.type!=='local')return false;run=randomUUID();events=[];tail='';hidden=false;markup='';lastStage='';status('Starting');return true},
+  begin(job){if(job.model!==modelId||!(job.type==='local'||job.type==='controller'&&job.desktop?.worker?.kind==='pi'&&job.desktop.worker.model===modelId||job.type==='pi-automation'&&typeof job.automation?.id==='string'&&typeof job.automation?.owner==='string'&&job.automation?.agent?.startsWith('pi/')))return false;run=randomUUID();events=[];tail='';hidden=false;markup='';lastStage='';status('Starting');return true},
   observe(event){if(!run)return;
    if(typeof event.text==='string')publicText(event.text);
    if(phase.has(event.stage))status(event.stage);

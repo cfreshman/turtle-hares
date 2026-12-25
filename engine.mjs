@@ -34,7 +34,7 @@ const models=[
     idleArgs:['--lazy-mode','on','--n-cpu-moe','39','-ngl','99','--no-repack'],
     args:['--lazy-mode','on','--n-cpu-moe','31','-ngl','99','--no-repack']},
   {id:'glimmer',name:'Muse Glimmer 1.5 30B',preferred:true,caption:'Dense local reasoning',quant:'GSQ-RCO IQ2_S',think:true,
-    contexts:[8192,2048],paths:[join(weights.llm,'Muse-Glimmer-1.5-30B-GSQ-RCO-IQ2_S.gguf')],sizes:[11805729024],runtime:'llama',
+    contexts:[131072,65536,32768,8192,2048],paths:[join(weights.llm,'Muse-Glimmer-1.5-30B-GSQ-RCO-IQ2_S.gguf')],sizes:[11805729024],runtime:'llama',
     args:['--lazy-mode','on','-ngl','36','--no-repack','-fit','off']},
   {id:'spark4',name:'Spark-X2.6 4B',workerName:'Spark 4B',worker:true,preferred:true,caption:'Coding & parallel work',think:true,quant:'Q4_K_M',
     contexts:[65536,32768,16384],paths:[join(weights.llm,'Spark-X2.6-4B-Q4_K_M.gguf')],sizes:[3543441312],runtime:'llama',args:['-ngl','99']},
@@ -164,12 +164,12 @@ async function start(model,ctx,signal,send,slots=1){
   const token=randomUUID();
   const long=model.id==='qwen4'&&ctx===1048576;
   const glimmer=model.id==='glimmer';
-  const precision=glimmer?'f16':long||(model.id==='spark4'&&ctx>32768)?'q4_0':'q8_0';
+  const precision=glimmer?'q8_0':long||(model.id==='spark4'&&ctx>32768)?'q4_0':'q8_0';
   const tuning=long?['--lazy-mode','on','--n-cpu-moe','34','-ngl','99','--no-repack',
     '--kv-ssd','--kv-ram-mib','128','--kv-ssd-dir',cache]:model.args;
   const args=['-m',model.paths[0],'--alias',model.id,'--host','127.0.0.1','--port',String(port),
     '--offline','--no-webui','--no-mmproj','--no-warmup','--jinja',...(glimmer?['--reasoning-effort','low']:['--reasoning-format','deepseek']),
-    '-np',String(slots),'-c',String(ctx*slots),'-t',glimmer?'4':'6','-tb',glimmer?'4':'6','-b',glimmer?'64':'256','-ub',glimmer||long?'32':model.worker&&ctx>=65536?'64':'128','-fa',glimmer?'auto':'on',
+    '-np',String(slots),'-c',String(ctx*slots),'-t',glimmer?'4':'6','-tb',glimmer?'4':'6','-b',glimmer?'64':'256','-ub',glimmer||long?'32':model.worker&&ctx>=65536?'64':'128','-fa','on',
     '-ctk',precision,'-ctv',precision,'--load-mode','mmap','--cache-ram','0','--ctx-checkpoints',glimmer||long?'0':'2',
     '--no-context-shift',...tuning];
   const cuda13=join(root,'prism');
@@ -210,6 +210,24 @@ async function start(model,ctx,signal,send,slots=1){
     }
     throw Error('Model startup timed out. Close GPU-intensive apps and retry.');
   }catch(e){await release();throw e}
+}
+
+// Only the receiver's existing GPU scheduling lease may call this in process.
+export async function openLocalPiEndpoint(modelId,signal,progress=()=>{}){
+  if(modelId!=='glimmer')throw Error('Local Pi model unavailable.');
+  const model=models.find(m=>m.id===modelId&&available(m));
+  if(!model)throw Error('Local Pi model unavailable.');
+  let failure;
+  for(const requested of windows(model)){
+    signal.throwIfAborted();
+    try{
+      const state=await start(model,requested,signal,event=>progress(event.stage),1);
+      const slots=await (await fetch(state.address+'/slots',{headers:state.headers,signal,redirect:'error'})).json();
+      if(!Array.isArray(slots)||slots.length!==1||!Number.isSafeInteger(slots[0].n_ctx)||slots[0].n_ctx!==requested)throw Error('Local Pi slot context mismatch.');
+      return {baseUrl:state.address+'/v1',apiKey:state.headers.Authorization.slice(7),contextWindow:slots[0].n_ctx};
+    }catch(error){failure=error;await release();signal.throwIfAborted();progress('Local model context '+requested+' could not start; trying the next supported window.')}
+  }
+  throw failure||Error('No local model context could start.');
 }
 
 function validate(body){

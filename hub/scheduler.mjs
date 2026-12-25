@@ -122,7 +122,7 @@ export function createAutomationStore(path,{clock=Date.now}={}){
   let selected=null
   for(const r of waiting){
    const status=own(targets,r.agent)?targets[r.agent]:null
-   const busy=status==='busy'||!!one("SELECT 1 FROM automation_runs WHERE owner=? AND agent=? AND state IN ('dispatching','accepted','uncertain')",owner,r.agent)
+   const busy=status==='busy'||!!one("SELECT 1 FROM automation_runs WHERE owner=? AND agent=? AND state IN ('dispatching','accepted')",owner,r.agent)
    if(r.busy_policy==='queue'&&now-r.due>=r.queue_expiry_ms){
     sql("UPDATE automation_runs SET state='expired',updated=? WHERE owner=? AND id=?",now,owner,r.id);continue
    }

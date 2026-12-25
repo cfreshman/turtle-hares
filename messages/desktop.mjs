@@ -65,7 +65,7 @@ export function frameSummary(row){
   return {frames,ms,late,worstMs,fps:ms?Math.round(frames*10000/ms)/10:null}
 }
 
-export function createMobile({root,stateRoot=root,enableRecall=false,personalTransfer,readUsage,board,receipts,servePeer,readAgents,work,address=host,transport=link(address),pushNow=push.sendNotification,defaultWebcast='',phoneDecoder={computer:'pc',service:nemotron}}){
+export function createMobile({root,stateRoot=root,enableRecall=false,personalTransfer,readUsage,board,receipts,servePeer,readAgents,work,leaseLocalPiModel,address=host,transport=link(address),pushNow=push.sendNotification,defaultWebcast='',phoneDecoder={computer:'pc',service:nemotron}}){
   if(!['pc','macold'].includes(phoneDecoder.computer)||!phoneDecoder.service||!['open','warm','close'].every(k=>typeof phoneDecoder.service[k]==='function'))throw Error('Invalid phone decoder configuration.')
   const db=new DatabaseSync(join(stateRoot,'phone-messages.sqlite'))
   const directPublicTools=pairedPublicTools({db})
@@ -148,7 +148,7 @@ const api=(name,body={},signal)=>realtime.ready()&&realtime.supports(name)?
     }}):null
   const dreams=dreamState(db,()=>registered&&!stopped&&!rotating&&peer?{device:peer.code,keys}:null,receipt)
   const profiles=agentProfiles({db,device:()=>peer?.code,keys:()=>keys,owns:d=>registered&&!rotating&&d===peer?.code})
-  const piAgents=piAgentChat({db,send,activity,work,identity:()=>registered&&!rotating&&!stopped&&peer&&keys?{device:peer.code,keys}:null,
+  const piAgents=piAgentChat({db,send,activity,work,leaseLocalPiModel,identity:()=>registered&&!rotating&&!stopped&&peer&&keys?{device:peer.code,keys}:null,
     readImages:async(msg,owner)=>{
       must(registered&&!rotating&&owner.keys===keys&&owner.device===peer.code,'Pairing changed.')
       const count=msg.photo.count||1
@@ -662,7 +662,7 @@ const api=(name,body={},signal)=>realtime.ready()&&realtime.supports(name)?
         await send({author:'system',body:'Use the Approve exact request or Decline button on the safety Card. Chat and voice replies cannot approve it.',reply:msg.id},'safety-reply.'+msg.id,row.device)
         return
       }
-      const admission=await safety.check({row,message:msg,...context,previous:context.prior.at(-1),active})
+      const admission=await safety.check({row,message:msg,...context,previous:context.prior.at(-1),active,authenticatedOwner:row.from==='phone'&&msg.author==='you'&&!msg.kind})
       if(!admission.allow)return // held rows remain in encrypted quarantine, not chat history
       await releaseChat(row,msg,context,active)
     }
@@ -1164,8 +1164,8 @@ const api=(name,body={},signal)=>realtime.ready()&&realtime.supports(name)?
     automationOpen:envelope=>{must(registered&&!rotating&&!stopped&&peer?.code&&keys,'Pairing unavailable.');return keys.open(envelope)},
     automationSeal:payload=>{must(registered&&!rotating&&!stopped&&peer?.code&&keys,'Pairing unavailable.');return keys.seal({kind:'automation-definition',body:JSON.stringify(payload)})},
     currentDevice:()=>registered&&!rotating?peer?.code:undefined,
-    agentAliases:device=>profiles.aliases(device),
-    piAgent:key=>piAgents.profile(key),piRows:()=>piAgents.rows(),runPi:id=>piAgents.run(id),dispatchPi:(...args)=>piAgents.dispatch(...args),
+    agentAliases:device=>profiles.aliases(device),agentProfileCatalog:(rows,key)=>profiles.catalog(rows,key),
+    piAgent:key=>piAgents.profile(key),piRows:()=>piAgents.rows(),runPi:id=>piAgents.run(id),dispatchPi:(...args)=>piAgents.dispatch(...args),startPiAutomation:(...args)=>piAgents.startAutomation(...args),
     recoverPi:(...args)=>piAgents.recover(...args),
     piDiagnostic:(id,device)=>piAgents.diagnostic(id,device),
     owns:device=>!!(device&&registered&&!rotating&&peer?.code===device),

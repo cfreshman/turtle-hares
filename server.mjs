@@ -12,7 +12,7 @@ import {fileURLToPath} from 'node:url';
 const host='127.0.0.1', port=3210;
 const address=host+':'+port, base='http://'+address;
 import {cpuMeter,resourceHistory} from './control/resources.mjs';
-import {status,generate,scheduleRelease,release,decidePhone} from './engine.mjs';
+import {status,generate,scheduleRelease,release,decidePhone,openLocalPiEndpoint} from './engine.mjs';
 import {createBridge} from './bridge.mjs';
 import {fileCommand} from './workspace.mjs';
 import {runTests} from './sandbox.mjs';
@@ -106,7 +106,15 @@ function modelState(){
 }
 import {peerService} from './control/peer-service.mjs'
 import {cyrusWebcast} from './voice-notes/webcast.mjs'
-const mobile=createMobile({enableRecall:true,root:dataRoot,phoneDecoder:configuredPhoneDecoder(dataRoot),defaultWebcast:cyrusWebcast,readUsage:()=>history?.report(),
+// Reserve the same one local GPU worker for the entire Durable turn, including tools/steering.
+async function leaseLocalPiModel({model,signal,progress,rejectIfBusy=false}){
+  if(rejectIfBusy&&active)throw Error("Local engine busy.")
+  while(active){signal.throwIfAborted();await delay(300,undefined,{signal})}
+  signal.throwIfAborted();active=true;let closed=false;
+  const close=()=>{if(!closed){closed=true;active=false;scheduleRelease()}};
+  try{await interruptMaintenance();const endpoint=await openLocalPiEndpoint(model,signal,progress);return {...endpoint,close}}catch(error){close();throw error}
+}
+const mobile=createMobile({enableRecall:true,leaseLocalPiModel,root:dataRoot,phoneDecoder:configuredPhoneDecoder(dataRoot),defaultWebcast:cyrusWebcast,readUsage:()=>history?.report(),
   readAgents:()=>bridge({op:'agent_roster'},AbortSignal.timeout(8500)),
   servePeer:peerService({appearance:(key,value)=>mobile.editProfile(key,value),readWork:args=>bridge(args,AbortSignal.timeout(7000)),inventory:async()=>(await import('./control/fleet.mjs')).fleet('computers')}),
   receipts:device=>bridge({op:'handoff_receipts',device},AbortSignal.timeout(7000)),

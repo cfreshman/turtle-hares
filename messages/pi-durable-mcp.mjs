@@ -4,12 +4,13 @@ import {createRequire} from 'node:module';
 import {randomUUID} from 'node:crypto';
 import {fileURLToPath} from 'node:url';
 import {searchToolCatalog} from '../control/tool-discovery.mjs';
+import {validPiProvider} from './pi-local-provider.mjs';
 const require=createRequire(import.meta.url);
 const uuid=id=>typeof id==='string'&&/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(id);
 const prefix='mcp__turtle_hares__';
 
 export async function openExistingThMcp(profile,{signal}={}){
- if(!uuid(profile?.id)||profile.provider!=='openrouter')throw Error('Configured Pi identity required.');
+ if(!uuid(profile?.id)||!validPiProvider(profile))throw Error('Configured Pi identity required.');
  const use=require('../control/bridge-deps.cjs');
  const {Client}=use('@modelcontextprotocol/sdk/client/index.js');
  const {StdioClientTransport}=use('@modelcontextprotocol/sdk/client/stdio.js');
@@ -38,9 +39,10 @@ export async function listScopedThTools(client,{signal}={}){
  return [...items.values()];
 }
 
-export async function createScopedDurableMcp({sdk,pi,client,profile,owner,isCurrent,currentJobs,authorizeJob,search=searchToolCatalog,signal}){
- if(!uuid(profile?.id)||profile.provider!=='openrouter'||!owner?.device||typeof isCurrent!=='function'||typeof currentJobs!=='function'||typeof authorizeJob!=='function'||!sdk?.createRegistry||!sdk.defineTool||!sdk.defineExtension)throw Error('Existing paired identity and authorization required.');
+export async function createScopedDurableMcp({sdk,pi,client,profile,owner,isCurrent,currentJobs,authorizeJob,search=searchToolCatalog,signal,observe}){
+ if(!uuid(profile?.id)||!validPiProvider(profile)||!owner?.device||typeof isCurrent!=='function'||typeof currentJobs!=='function'||typeof authorizeJob!=='function'||!sdk?.createRegistry||!sdk.defineTool||!sdk.defineExtension)throw Error('Existing paired identity and authorization required.');
  const check=()=>{if(!isCurrent())throw Error('Pairing changed.')};check();
+ const note=(name,state,ok)=>{try{observe?.({stationTool:{name,state,...(typeof ok==='boolean'?{ok}:{})}})}catch{}};
  const catalog=await listScopedThTools(client,{signal});check();
  async function authorized(args){
    check();
@@ -54,7 +56,8 @@ export async function createScopedDurableMcp({sdk,pi,client,profile,owner,isCurr
    name:prefix+def.name,description:def.description,parameters:def.inputSchema,deferred:true,callers:['model'],replay:'unsafe',
    async execute(args,api,context){
      context.abortSignal?.throwIfAborted();await authorized(args);
-     const result=await client.callTool({name:def.name,arguments:args},undefined,{signal:context.abortSignal,timeout:1800000});
+     note(def.name,'running');let result;
+     try{result=await client.callTool({name:def.name,arguments:args},undefined,{signal:context.abortSignal,timeout:1800000});note(def.name,'complete',result.isError!==true)}catch(error){note(def.name,'complete',false);throw error}
      check();context.abortSignal?.throwIfAborted();
      const output=(result.content||[]).map(item=>item.type==='text'?{type:'text',text:item.text}:
        item.type==='image'&&['image/jpeg','image/png','image/webp','image/gif'].includes(item.mimeType)?{type:'image',mimeType:item.mimeType,data:item.data}:
@@ -73,7 +76,8 @@ export async function createScopedDurableMcp({sdk,pi,client,profile,owner,isCurr
    name:tool.name,description:tool.description,parameters:tool.parameters,callers:['model'],replay:'unsafe',
    async execute(args,api,context){
      context.abortSignal?.throwIfAborted();await authorized(args);
-     const result=await tool.execute(randomUUID(),args,context.abortSignal);
+     note(tool.name,'running');let result;
+     try{result=await tool.execute(randomUUID(),args,context.abortSignal);note(tool.name,'complete',result.isError!==true)}catch(error){note(tool.name,'complete',false);throw error}
      check();context.abortSignal?.throwIfAborted();
      return {output:result.content,details:result.details,isError:result.isError===true};
    }
@@ -85,7 +89,8 @@ export async function createScopedDurableMcp({sdk,pi,client,profile,owner,isCurr
      const deferred=(await api.agent(context)).deferred;
      const allowed=new Set(deferred.map(t=>t.name));
      const docs=catalog.map(d=>({...d,name:prefix+d.name})).filter(d=>allowed.has(d.name));
-     const found=await search(docs,{query,limit},{signal:context.abortSignal});check();
+     note('tool_search','running');let found;
+     try{found=await search(docs,{query,limit},{signal:context.abortSignal});note('tool_search','complete',true)}catch(error){note('tool_search','complete',false);throw error}check();
      const top=docs.find(d=>d.name===found.definition?.name);
      const matches=(found.matches||[]).filter(m=>docs.some(d=>d.name===m.name)).map(m=>({name:m.name,description:m.description,score:m.score,readOnly:m.readOnly}));
      return {output:[{type:'text',text:JSON.stringify({mode:found.mode,matches,...(top?{definition:top}:{})})}],details:{loaded:top?[top.name]:[]},...(top?{control:{addTools:[top.name]}}:{})};

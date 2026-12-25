@@ -4,6 +4,12 @@ import {render} from '../control/render.mjs'
 
 const uuid=id=>typeof id==='string'&&/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(id)
 const hex=s=>typeof s==='string'&&/^#[\da-f]{6}$/i.test(s)
+const profileKey=k=>typeof k==='string'&&/^[a-zA-Z0-9][a-zA-Z0-9._:/-]{0,159}$/.test(k)
+function verifiedPortrait(style){
+ if(typeof style?.image!=='string'||style.image.length>=17000||!/^[a-f0-9]{64}$/.test(style.hash??''))return false
+ const bytes=Buffer.from(style.image,'base64')
+ return bytes.length>=4&&bytes.length<=11900&&bytes[0]===255&&bytes[1]===216&&bytes.at(-2)===255&&bytes.at(-1)===217&&createHash('sha256').update(bytes).digest('hex')===style.hash
+}
 export async function thumbnail(bytes){
  for(const size of [200,160,120,88]){
    const jpeg=await sharp(bytes,{limitInputPixels:5000000}).resize(size,size,{fit:'cover'}).jpeg({quality:80}).toBuffer()
@@ -166,5 +172,25 @@ export function agentProfiles({db,device,keys,owns,renderer=render}){
    const entries=await Promise.all(rows.map(async ({actor})=>[actor,(await read(d,actor)).aliases]))
    return Object.fromEntries(entries.filter(([,list])=>list?.length))
  }
- return {edit,snapshot,tick,aliases}
+ // Read-only catalog, never calls snapshot/tick/renderer and never returns
+ // raw pictures, pending render prompts, aliases, user messages or internal IDs.
+ async function catalog(rows,selected){
+   const d=device(),reader=keys();check(d)
+   if(selected!==undefined&&!profileKey(selected))throw Error('Use an exact agent profile key.')
+   const seen=new Set(),result=[]
+   for(const row of rows){
+     if(!profileKey(row?.key)||seen.has(row.key)||selected!==undefined&&row.key!==selected)continue
+     seen.add(row.key)
+     if(row.hidden&&!get.get(d,row.key))continue
+     const style=await read(d,row.key)
+     check(d);if(keys()!==reader)throw Error('The phone changed.')
+     const portrait=verifiedPortrait(style)
+     const color=hex(style.color)?style.color:hex(row.color)?row.color:undefined
+     const appearance={...(color?{color}:{}),...(portrait?{hash:style.hash,...(uuid(style.source)?{imageId:style.source}:{})}:{})}
+     result.push({key:row.key,name:typeof row.name==='string'?row.name:row.key,model:typeof row.model==='string'?row.model:null,...(row.hidden?{hidden:true}:{}),appearance})
+   }
+   check(d);if(keys()!==reader)throw Error('The phone changed.')
+   return result
+ }
+ return {edit,snapshot,tick,aliases,catalog}
 }

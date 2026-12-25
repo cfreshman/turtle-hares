@@ -9,7 +9,7 @@ const scopes=Object.freeze({
   recall_chat:'job',read:'id',work_checkpoint:'id',controller_reply:'idReply',
   handoff_status:'id',handler_status:'id',chat_diagnostics:'message',
   phone_messages:'paired',phone_photo:'selectedPhoto',phone_send:'reply',phone_activity:'activity',
-  board_sync:'workspaceRead'
+  agent_profiles:'paired',board_sync:'workspaceRead'
 })
 // Server checks current job ownership for job/id operations. Some existing
 // helpers have an additional explicit owner intent/ledger check in bridge.

@@ -371,17 +371,33 @@ export function createBridge({execute,models,root,notify=alertPhone,mobile,makeD
   let running;
   const automationDevice=()=>mobile?.currentDevice?.()
   const automationFind=id=>{try{return read(id)}catch{return null}}
+  const piAutomationProfile=async key=>{if(!key?.startsWith('pi/'))return null;const p=await mobile?.piAgent?.(key).catch(()=>null);return p?.provider==='th-local-llama'&&p.model==='glimmer'&&p.runtime==='durable'?p:null};
+  for(const row of db.prepare("SELECT data FROM jobs WHERE json_extract(data,'$.type')='pi-automation' AND json_extract(data,'$.status') IN ('queued','running')").all()){const j=JSON.parse(row.data);j.status='needs_input';j.stage='Automation interrupted; prior effects may be partial';write(j)}
   const automationTarget=async()=>{
     const model=models().find(m=>m.id==='qwen4'&&m.installed&&!m.retired)
-    if(!model)return {}
+    const piRows=await mobile?.piRows?.().catch(()=>[])||[];
+    const targets=Object.fromEntries(piRows.filter(p=>p.localModel&&p.provider==='th-local-llama'&&p.model==='glimmer').map(p=>[p.key,p.busy||running||!execute.ready()?'busy':'idle']));
+    if(!model)return targets;
     const reserved=db.prepare("SELECT 1 FROM jobs WHERE json_extract(data,'$.model')='qwen4' AND json_extract(data,'$.type')='local' AND json_extract(data,'$.status') IN ('queued','running') LIMIT 1").get()
-    return {'local/qwen4':reserved?'busy':running||!execute.ready()?'unknown':'idle'}
+    return {...targets,'local/qwen4':reserved?'busy':running||!execute.ready()?'unknown':'idle'}
   }
   const automationRunner=mobile?.automationApi?createLocalAutomationRunner({
     api:mobile.automationApi,open:mobile.automationOpen,device:automationDevice,owns:mobile.owns,targetActivity:automationTarget,findJob:automationFind,
     createJob:async(run,payload,owner)=>{
       if(automationFind(run.id))return
-      if(!mobile.owns(owner)||run.agent!=='local/qwen4'||(await automationTarget())[run.agent]!=='idle')throw Error('Target is unavailable.')
+      if(!mobile.owns(owner))throw Error('Target unavailable.');
+      if(run.agent.startsWith('pi/')){
+        const p=await piAutomationProfile(run.agent);
+        if(!p||!mobile.owns(owner))throw Error('Target changed.');
+        if((await automationTarget())[run.agent]!=='idle')throw Error('Local engine busy.');
+        const j={id:run.id,title:'Automation - '+p.name,type:'pi-automation',model:p.model,status:'queued',stage:'Automation queued',quiet:true,
+          automation:{id:run.automation,run:run.id,owner,agent:run.agent,due:run.due,origin:JSON.parse(run.origin),policy:run.busy_policy,expiry:run.queue_expiry_ms}};
+        const eligible=()=>mobile.owns(owner)&&(!automationFind(run.id)||['queued','running'].includes(read(run.id).status));
+        const {workspace}=await import('./control/board.mjs');
+        await mobile.startPiAutomation(run,payload.instruction,{eligible,makeTools:(active,profile)=>createMaintenanceTools({active,workspace:args=>workspace({db,read,mobile,continuity},args),recent:mobile.recent,send:(msg,key)=>mobile.send(msg,key,owner),runId:run.id,actor:profile.name,agentKey:run.agent,author:'system'}),onStart:()=>{j.status='running';j.startedAt=Date.now();j.stage='Automation running';write(j)},onEnd:(status,answer)=>{j.status=status;j.stage=status==='completed'?'Automation finished':status==='needs_input'?'Automation interrupted; outcome uncertain':'Automation failed';if(answer)j.result=answer;write(j);setImmediate(()=>void automationRunner?.pump().catch(()=>{}))}});
+        return;
+      }
+      if(run.agent!=='local/qwen4'||(await automationTarget())[run.agent]!=='idle')throw Error('Target is unavailable.')
       const m=models().find(m=>m.id==='qwen4'&&m.installed&&!m.retired)
       if(!m||!mobile.owns(owner))throw Error('Target changed.')
       const j={id:run.id,title:'Automation · Turtle',type:'local',model:m.id,status:'queued',stage:'Automation queued',quiet:true,
@@ -610,7 +626,7 @@ export function createBridge({execute,models,root,notify=alertPhone,mobile,makeD
       }
       if(args.action==='save'){
         const data=args.definition
-        if(!data||data.agent!=='local/qwen4'||typeof data.instruction!=='string'||!data.instruction.trim())throw Error('Choose the currently supported local Turtle target and instruction.')
+        if(!data||data.agent!=='local/qwen4'&&!await piAutomationProfile(data.agent)||typeof data.instruction!=='string'||!data.instruction.trim())throw Error('Choose an installed native local automation agent and instruction.')
         const schedule=validateSchedule(data.schedule); const envelope=await mobile.automationSeal({agent:data.agent,instruction:data.instruction,schedule,busyPolicy:data.busyPolicy||'queue',queueExpiryMs:data.queueExpiryMs??900000})
         return mobile.automationApi('automation-save',{...data,schedule,envelope,instruction:undefined})
       }
@@ -782,6 +798,24 @@ export function createBridge({execute,models,root,notify=alertPhone,mobile,makeD
         return mobile.editProfile('local/'+result.model,{id:args.id,prompt,color})
       }
       return mobile.editProfile(actor,args)
+    }
+    if(op==='agent_profiles'){
+      // Same registered native/Pi worker identity as agent_appearance;
+      // only read the current owner-paired roster and completed styles.
+      const worker=desk?.pool.profiles().find(p=>p.threadId===args.caller)
+      const piCaller=args.caller&&db.prepare("SELECT 1 FROM jobs WHERE json_extract(data,'$.desktop.worker.threadId')=? AND json_extract(data,'$.desktop.worker.kind')='pi' AND json_extract(data,'$.status')='needs_controller'").get(args.caller)
+      if(!args.caller||!(piCaller||args.caller===desk?.pool.primary()||worker))throw Error('Use the registered native agent conversation.')
+      const device=mobile.currentDevice()
+      if(!device||!mobile.owns(device))throw Error('No paired phone.')
+      const roster=await agentRoster({db,device,models,pool:desk.pool,dreams:mobile.dreams,aliases:mobile.agentAliases,piAgents:mobile.piRows,nativeStatus:desk.turns?.nativeStatus,inventory:async()=>(await import('./control/fleet.mjs')).fleet('computers')})
+      const locals=models(),workerModels=new Map(desk.pool.profiles().map(p=>[p.threadId===desk.pool.primary()?'coordinator':profileKey(p),p.model]))
+      const known=new Set(roster.map(r=>r.key))
+      const rows=roster.map(r=>({...r,model:r.model||workerModels.get(r.key)||(r.key.startsWith('local/')?r.key.slice(6):null)}))
+      for(const m of locals)if(typeof m.id==='string'&&!known.has('local/'+m.id))rows.push({key:'local/'+m.id,name:localAgentName(m.id,m.name),model:m.id,hidden:true})
+      if(!mobile.owns(device))throw Error('Pairing changed.')
+      const profiles=await mobile.agentProfileCatalog(rows,args.key)
+      if(!mobile.owns(device))throw Error('Pairing changed.')
+      return {profiles}
     }
     if(op==='agent_roster'){
       const device=mobile.currentDevice()

@@ -15,6 +15,7 @@ export async function agentRoster({db,device,models,pool,inventory,backup=standb
  const latest=db.prepare("SELECT json_extract(data,'$.desktop.actor') AS actor FROM jobs WHERE json_extract(data,'$.phone.device')=? AND json_extract(data,'$.desktop.threadId')=? AND json_extract(data,'$.desktop.role')='orchestrator' ORDER BY modified DESC LIMIT 1").get(device,primary)
  const local=db.prepare("SELECT json_extract(data,'$.model') AS model FROM jobs WHERE json_extract(data,'$.status')='running' LIMIT 1").get()
  const rows=[]
+ const piRows=piAgents?await piAgents():[];
  function state(thread){
    const jobs=active.filter(a=>(a.worker||a.controller)===thread)
    const native=nativeStatus?.(thread),idle=['idle','notLoaded'].includes(native?.state)&&Number.isFinite(native.at)&&jobs.every(j=>Number(j.modified)<=native.at)
@@ -29,7 +30,7 @@ export async function agentRoster({db,device,models,pool,inventory,backup=standb
    const name=workerName(p)
    rows.push({key:profileKey(p),name,host:'PC',role:secondAstra(p)?'Public projects':isLunaLight(p)||p.slot==='default'||name===p.actor?'Worker':p.slot,detail:p.model+' · '+p.thinking,color:p.slot==='default'?'#575dd6':'#c7aaf1',...state(p.threadId)})
  }
- for(const model of models().filter(x=>x.installed&&!x.retired)){
+ for(const model of models().filter(x=>x.installed&&!x.retired&&!piRows.some(p=>p.localModel&&p.model===x.id))){
    const busy=local?.model===model.id
    rows.push({key:'local/'+model.id,name:localAgentName(model.id,model.name),role:model.worker?'Local worker':'Local lead',host:'PC',detail:model.name,
      color:model.worker?'#f8887d':'#52c8a8',busy,status:busy?'Running':model.loaded?'Loaded':'On disk'})
@@ -62,7 +63,7 @@ export async function agentRoster({db,device,models,pool,inventory,backup=standb
      disabled:!available||!link||h.mode!=='codex'||h.chat?.access!=='full',
      status:available?task:'Offline',color:'#d8a9ed',busy})
  }
- if(piAgents)rows.push(...await piAgents())
+ rows.push(...piRows)
  const names=await aliases?.(device)
  return rows.map(row=>names?.[row.key]?.length?{...row,monikers:names[row.key]}:row)
 }

@@ -7,6 +7,17 @@ const uuid=v=>typeof v==='string'&&/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}
 const sha=v=>createHash('sha256').update(v).digest('hex')
 const hex=v=>typeof v==='string'&&/^[a-f0-9]{64}$/.test(v)
 const probability=v=>Number.isFinite(v)&&v>=0&&v<=1
+const diagnosticCodes=new Set(['not-configured','http-error','timeout','unavailable','invalid-response','exception'])
+function failureDiagnostic(response,signal,start){
+ const reason=response?.reason
+ const code=signal?.aborted&&signal.reason?.name==='TimeoutError'?'timeout':
+  reason==='not configured'?'not-configured':reason==='service error'?'http-error':
+  reason==='timed out'?'timeout':reason==='unavailable'?'unavailable':
+  response?.ok===true?'invalid-response':'exception'
+ const status=Number.isInteger(response?.status)&&response.status>=400&&response.status<=599?response.status:null
+ const elapsed=Math.max(0,Math.min(60000,Math.round(performance.now()-start)))
+ return {code,status,elapsed}
+}
 // This exact immutable envelope (not a mutable text reconstruction) is the approval scope.
 export function fingerprint(row){
  if(!uuid(row?.id)||typeof row.device!=='string'||!['phone','pc'].includes(row.from)||typeof row.iv!=='string'||typeof row.box!=='string'||!Number.isSafeInteger(row.seq))throw Error('Invalid ingress envelope')
@@ -26,16 +37,17 @@ export async function classifyIngress(message,{reference,previous,signal=AbortSi
  if(sensitive.test(message.body)||localOnly.test(message.body)||sensitive.test(context)||localOnly.test(context))
   return {hold:true,reason:'Safety check requires local review'}
  if(context.length>20000)return {hold:true,reason:'Safety check could not verify context'}
+ const start=performance.now()
  try{
   const response=await judge({model:jevModel,state:{message:message.body,context,hasAttachment:!!message.photo||!!message.note||!!message.documents?.length||!!message.tableRefs?.length},questions},signal,{timeout:4500})
   const a=response?.answers?.action,h=response?.answers?.harm
   if(!response?.ok||a?.type!=='noul'||h?.type!=='noul'||!probability(a.noul)||!probability(h.noul))
-   return {hold:true,reason:'Safety check unavailable'}
+   return {hold:true,reason:'Safety check unavailable',diagnostic:failureDiagnostic(response,signal,start)}
   // A clearly low destructive likelihood can pass; unknown attachments add review for changes. Any meaningful
   // uncertainty about both requires review, not silent execution.
   if(h.noul<.3&&(!(message.photo||message.note||message.documents?.length||message.tableRefs?.length)||a.noul<.3))return {hold:false}
   return {hold:true,reason:a.noul>.7&&h.noul>.7?'Potential destructive or irreversible change':'Safety check uncertain'}
- }catch{return {hold:true,reason:'Safety check unavailable'}}
+ }catch{return {hold:true,reason:'Safety check unavailable',diagnostic:failureDiagnostic(null,signal,start)}}
 }
 export async function classifyConsole(body,opts={}){
  const m=body?.messages?.at?.(-1)
@@ -53,6 +65,12 @@ export function ingressSafety({db,send,judge=classifyIngress,now=Date.now,ttl=15
  device TEXT NOT NULL,message TEXT NOT NULL,fingerprint TEXT NOT NULL,row TEXT NOT NULL,
  nonce TEXT NOT NULL,expires INTEGER NOT NULL,state TEXT NOT NULL,reason TEXT NOT NULL,card TEXT,
  PRIMARY KEY(device,message))`)
+ // Local typed diagnostics only; existing held envelopes and approval logic are unchanged.
+ let recordDiagnostic
+ try{db.exec(`CREATE TABLE IF NOT EXISTS ingress_safety_diagnostics (
+ device TEXT NOT NULL,message TEXT NOT NULL,at INTEGER NOT NULL,code TEXT NOT NULL,
+ http_status INTEGER,elapsed_ms INTEGER NOT NULL,PRIMARY KEY(device,message))`)
+ recordDiagnostic=db.prepare('INSERT OR IGNORE INTO ingress_safety_diagnostics(device,message,at,code,http_status,elapsed_ms) VALUES(?,?,?,?,?,?)')}catch{}
  const get=db.prepare('SELECT * FROM ingress_safety WHERE device=? AND message=?')
  const insert=db.prepare("INSERT OR IGNORE INTO ingress_safety VALUES(?,?,?,?,?,?,'held',?,NULL)")
  const setCard=db.prepare("UPDATE ingress_safety SET card=? WHERE device=? AND message=? AND state='held'")
@@ -66,7 +84,7 @@ export function ingressSafety({db,send,judge=classifyIngress,now=Date.now,ttl=15
   const sent=await send({author:'system',title:'Safety approval required',body:e.reason+'. Review the quoted original message. Approve only if you intend this exact request to proceed.',reply:e.message,ask:true,cardType:'approval',safetyApproval:fields(e)},'safety-hold.'+e.message,row.device)
   if(uuid(sent?.id)&&validActive(row,active))setCard.run(sent.id,row.device,e.message)
  }
- async function check({row,message,reference,previous,active}){
+ async function check({row,message,reference,previous,active,authenticatedOwner=false}){
   if(!validActive(row,active))return {allow:false}
   const hash=fingerprint(row)
   let e=get.get(row.device,row.id)
@@ -76,10 +94,29 @@ export function ingressSafety({db,send,judge=classifyIngress,now=Date.now,ttl=15
    return {allow:false}
   }
   let decision
-  try{decision=await judge(message,{reference,previous})}catch{decision={hold:true,reason:'Safety check unavailable'}}
+  try{decision=await judge(message,{reference,previous})}catch{decision={hold:true,reason:'Safety check unavailable',diagnostic:{code:'exception',status:null,elapsed:0}}}
   if(!validActive(row,active))return {allow:false}
   if(decision?.hold===false)return {allow:true}
   const reason=['Potential destructive or irreversible change','Safety check uncertain','Safety check unavailable','Safety check requires local review','Safety check could not verify context','Unverified message'].includes(decision?.reason)?decision.reason:'Safety check unavailable'
+  if(decision?.hold===true&&decision.reason==='Safety check unavailable'){
+   const diagnostic=decision?.diagnostic
+   const code=diagnosticCodes.has(diagnostic?.code)?diagnostic.code:'exception'
+   const status=Number.isInteger(diagnostic?.status)&&diagnostic.status>=400&&diagnostic.status<=599?diagnostic.status:null
+   const elapsed=Number.isInteger(diagnostic?.elapsed)&&diagnostic.elapsed>=0&&diagnostic.elapsed<=60000?diagnostic.elapsed:0
+   // A diagnostic write failure must not change the existing admission path.
+   try{recordDiagnostic?.run(row.device,row.id,now(),code,status,elapsed)}catch{}
+   // Only a normally authenticated owner-origin phone Chat message may continue
+   // during a classifier outage. Explicit holds, local-review and invalid-context
+   // results remain holds. Do not extend this to native wake, agents, protocol
+   // events, attachments, or requests with linked/quoted external instructions.
+   const context=reference?.body||previous?.body||''
+   const plain=authenticatedOwner===true&&row.from==='phone'&&message?.author==='you'&&!message.kind&&
+     typeof message.body==='string'&&message.body.trim()&&message.body.length<=20000&&
+     !message.photo&&!message.note&&!message.documents?.length&&!message.tableRefs?.length&&
+     !reference&&typeof context==='string'&&context.length<=20000&&
+     !sensitive.test(message.body)&&!localOnly.test(message.body)&&!sensitive.test(context)&&!localOnly.test(context)
+   if(plain&&diagnosticCodes.has(diagnostic?.code))return {allow:true}
+  }
   const voiceExpiry=row.from==='pc'&&message.origin==='pc-voice'&&Number.isSafeInteger(message.voiceCapturedAt)?message.voiceCapturedAt+120000:now()+ttl
   insert.run(row.device,row.id,hash,JSON.stringify(row),randomUUID(),Math.min(now()+ttl,voiceExpiry),reason)
   e=get.get(row.device,row.id)

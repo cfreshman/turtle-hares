@@ -1,4 +1,6 @@
-import {randomUUID} from 'node:crypto'
+import {createHash} from 'node:crypto'
+const canonical=v=>Array.isArray(v)?v.map(canonical):v&&typeof v==='object'?Object.fromEntries(Object.keys(v).sort().map(k=>[k,canonical(v[k])])):v;
+function retryKey(runId,base,item){const hex=createHash('sha256').update(JSON.stringify([runId,base,canonical(item)])).digest('hex').slice(0,32);return hex.slice(0,8)+'-'+hex.slice(8,12)+'-5'+hex.slice(13,16)+'-a'+hex.slice(17,20)+'-'+hex.slice(20)}
 const def=(name,description,properties={},required=[])=>({type:'function',function:{name,description,parameters:{type:'object',properties,required,additionalProperties:false}}})
 const string={type:'string'},integer={type:'integer'},number={type:'number'}
 export const automationTools=[
@@ -7,10 +9,10 @@ export const automationTools=[
  def('automation_table_read','Read/search a Table page, or open a full existing item by ID.',{table:string,id:string,search:string,offset:integer}),
  def('automation_table_survey','Survey existing landmarks and spatial bounds.',{table:string}),
  def('automation_table_save','Place or update one meaningful Table item with the current item revision. Archive stale material instead of destroying underlying data. A conflict means reread.',{base:integer,item:{type:'object',properties:{id:string,table:string,kind:{type:'string',enum:['note','image','document','reference','landmark']},title:string,body:string,x:number,y:number,z:number,width:number,height:number,color:string,asset:string,source:{type:'object',properties:{kind:{type:'string',enum:['chat','task','plan','artifact','document']},id:string},required:['kind','id']},archived:{type:'boolean'}},required:['id','kind','title','x','y','z','width','height'],additionalProperties:false}},['base','item']),
- def('automation_contribute','If there is something genuinely worthwhile, contribute one message to paired Chat as Turtle with visible automation provenance. Doing nothing is valid.',{body:string},['body'])
+ def('automation_contribute','If there is something genuinely worthwhile, contribute one message to paired Chat as the current agent with visible automation provenance. Doing nothing is valid.',{body:string},['body'])
 ]
 export function automationTool(name){return automationTools.some(t=>t.function.name===name)}
-export function createMaintenanceTools({active,workspace,recent,send,runId,actor='Turtle'}){
+export function createMaintenanceTools({active,workspace,recent,send,runId,actor='Turtle',agentKey='local/qwen4',author='qwen4'}){
  let contribution=false
  return async(name,args)=>{
   if(!await active())throw Error('Automation is no longer active.')
@@ -25,12 +27,12 @@ export function createMaintenanceTools({active,workspace,recent,send,runId,actor
    if(!Number.isSafeInteger(base)||base<0||!item||!['note','image','document','reference','landmark'].includes(item.kind)||typeof item.title!=='string'||!item.title.trim()||![item.x,item.y,item.z,item.width,item.height].every(Number.isFinite)||item.width<=0||item.height<=0)throw Error('Invalid Table item')
    if(!await active())throw Error('Automation is no longer active.')
    // Preserve host Table authorization and provenance; no direct DB mutation.
-   return workspace({command:{op:'table-save',base,key:randomUUID(),item},noteAuthor:actor+' · automation'})
+   return workspace({command:{op:'table-save',base,key:retryKey(runId,base,item),item},noteAuthor:actor+' · automation'})
   }
   if(name==='automation_contribute'){
    if(contribution)throw Error('A contribution has already been delivered in this run.')
    if(typeof args.body!=='string'||!args.body.trim()||!await active())throw Error('Invalid or inactive contribution')
-   const result=await send({author:'qwen4',agentKey:'local/qwen4',agentLabel:actor+' · automation',body:args.body},'automation.'+runId)
+   const result=await send({author,agentKey,agentLabel:actor+' · automation',body:args.body},'automation.'+runId)
    contribution=true;return {delivered:!!result?.id,id:result?.id}
   }
   throw Error('Tool unavailable in automation scope.')

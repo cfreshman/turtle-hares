@@ -4,7 +4,8 @@ import {get,put} from './store.mjs'
 const $=id=>document.getElementById(id)
 const el=(name,cls='',text='')=>{const n=document.createElement(name);n.className=cls;n.textContent=text;return n}
 const time=at=>new Date(at).toLocaleTimeString([],{hour:'numeric',minute:'2-digit'})
-export const agentSubtitle=row=>row.key?.startsWith('local/')&&typeof row.detail==='string'&&row.detail.trim()?row.detail.replace(/^Muse (Glimmer \d+(?:\.\d+)?) \d+(?:\.\d+)?B$/i,'$1'):row.host==='PC'?row.role:row.host
+const isLocalModel=row=>row.localModel===true||row.key?.startsWith('local/')
+export const agentSubtitle=row=>isLocalModel(row)&&typeof row.detail==='string'&&row.detail.trim()?row.detail.replace(/^Muse (Glimmer \d+(?:\.\d+)?) \d+(?:\.\d+)?B$/i,'$1'):row.host==='PC'?row.role:row.host
 const art=r=>r.role==='Coordinator'?'sun':r.role==='Local lead'?'planet':r.role==='Local worker'?'lightning':
  r.role==='Image'?'butterfly':r.role==='Speech'?'waveform':r.role==='Worker'?'shooting-star':'sparkle'
 function portrait(row,photo){
@@ -22,8 +23,8 @@ function portrait(row,photo){
 // Presentation only: the existing roster controls availability, identity and routing.
 export function agentSections(members){
  const groups=[['Desktop',r=>r.key==='coordinator'||r.key.startsWith('worker/')],
-   ['Local models',r=>r.key==='dreamer'||r.key.startsWith('local/')],
-   ['API agents',r=>r.key.startsWith('pi/')],
+   ['Local models',r=>r.key==='dreamer'||isLocalModel(r)],
+   ['API agents',r=>r.key.startsWith('pi/')&&!isLocalModel(r)],
    ['Other computers',r=>r.key.startsWith('mac/')],
    ['Tools',r=>/^(speech|image)\//.test(r.key)]]
  return groups.map(([name,match])=>[name,members.filter(match)]).filter(([,rows])=>rows.length)

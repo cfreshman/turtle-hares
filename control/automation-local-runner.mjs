@@ -45,7 +45,7 @@ export function createLocalAutomationRunner({api,open,owns,device,targetActivity
     await report(run,'dispatching',state);return
    }
    try{await createJob(run,payload,owner);await report(run,'dispatching','accepted')}
-   catch(e){if(findJob(run.id))await report(run,'dispatching','accepted');else await report(run,'dispatching','failed','Local job was not created')}
+   catch(e){if(findJob(run.id))await report(run,'dispatching','accepted');else if(e?.message==='Automation expired.')await report(run,'dispatching','expired');else if(e?.message==='Local engine busy.')await report(run,'dispatching',run.busy_policy==='discard'?'discarded':'queued');else await report(run,'dispatching','failed','Local job was not created')}
   }finally{busy=false}
  }
  return {pump}
