@@ -10,6 +10,16 @@ function verifiedPortrait(style){
  const bytes=Buffer.from(style.image,'base64')
  return bytes.length>=4&&bytes.length<=11900&&bytes[0]===255&&bytes[1]===216&&bytes.at(-2)===255&&bytes.at(-1)===217&&createHash('sha256').update(bytes).digest('hex')===style.hash
 }
+// Stable content-addressed reference to a verified, owner-paired stored JPEG.
+// UUIDv8 distinguishes it from the existing random UUIDv4 Ming render IDs;
+// no new persistent record or public image path is created.
+function portraitId(device,hash){
+ const bytes=createHash('sha256').update('turtle-hares:stored-portrait:v1\0').update(device).update('\0').update(hash).digest().subarray(0,16)
+ bytes[6]=(bytes[6]&15)|128;bytes[8]=(bytes[8]&63)|128
+ const h=bytes.toString('hex')
+ return [h.slice(0,8),h.slice(8,12),h.slice(12,16),h.slice(16,20),h.slice(20)].join('-')
+}
+const localPortraitId=id=>uuid(id)&&id[14]==='8'
 export async function thumbnail(bytes){
  for(const size of [200,160,120,88]){
    const jpeg=await sharp(bytes,{limitInputPixels:5000000}).resize(size,size,{fit:'cover'}).jpeg({quality:80}).toBuffer()
@@ -37,6 +47,25 @@ export function agentProfiles({db,device,keys,owns,renderer=render}){
    check(d)
    const data=await keys().seal({body:'Agent appearance',kind:'profile',actor,style})
    check(d);save.run(d,actor,JSON.stringify(data))
+ }
+ async function storedPortrait(d,id,owner){
+   const local=localPortraitId(id)
+   let found=null
+   // Existing paired style rows only; never look across owner devices or
+   // import historical/pending content. A source-less validated thumbnail is
+   // a legitimate existing portrait, independent of old render availability.
+   for(const {actor} of db.prepare('SELECT actor FROM agent_styles WHERE device=?').all(d)){
+     check(d);if(keys()!==owner)throw Error('The phone changed.')
+     const style=await read(d,actor)
+     if(!verifiedPortrait(style))continue
+     if(local?portraitId(d,style.hash)!==id:style.source!==id)continue
+     if(found&&found.hash!==style.hash)throw Error('Choose the exact imageId from agent_profiles.')
+     found={image:style.image,hash:style.hash,...(uuid(style.source)&&!localPortraitId(style.source)?{source:style.source}:{})}
+     if(local)break
+   }
+   check(d);if(keys()!==owner)throw Error('The phone changed.')
+   if(local&&!found)throw Error('That stored portrait is no longer available in this pairing.')
+   return found
  }
  async function edit(actor,args={},refresh=false){
    const d=device()
@@ -67,7 +96,16 @@ export function agentProfiles({db,device,keys,owns,renderer=render}){
      }
      if(args.imageId){
        if(!uuid(args.imageId))throw Error('Use a verified image ID.')
-       delete style.queued;style.pending=args.imageId
+       const owner=keys(),stored=await storedPortrait(d,args.imageId,owner)
+       delete style.queued
+       if(stored){
+         // Exact bytes already verified by storedPortrait; preserve all
+         // other appearance fields, and supersede only the portrait action.
+         style.image=stored.image;style.hash=stored.hash
+         delete style.source;delete style.pending;delete style.phase
+         if(stored.source)style.source=stored.source
+         check(d);if(keys()!==owner)throw Error('The phone changed.')
+       }else style.pending=args.imageId
      }
      if(style.queued&&(refresh||args.prompt)){
        const {id,prompt}=style.queued
@@ -98,7 +136,7 @@ export function agentProfiles({db,device,keys,owns,renderer=render}){
      }
      if(!refresh||style.pending||style.phase||style.source)await write(d,actor,style)
      if(style.pending||style.queued)pending.add(actor);else pending.delete(actor)
-     return {actor,color:style.color,portrait:style.source,pending:style.pending||style.queued?.id,phase:style.phase}
+     return {actor,color:style.color,portrait:style.source||(verifiedPortrait(style)?portraitId(d,style.hash):undefined),...(verifiedPortrait(style)?{imageId:portraitId(d,style.hash)}:{}),pending:style.pending||style.queued?.id,phase:style.phase}
    }finally{active.delete(actor)}
  }
  // Only revisit active requests on the current pairing. An idle tick does no I/O.
@@ -186,7 +224,7 @@ export function agentProfiles({db,device,keys,owns,renderer=render}){
      check(d);if(keys()!==reader)throw Error('The phone changed.')
      const portrait=verifiedPortrait(style)
      const color=hex(style.color)?style.color:hex(row.color)?row.color:undefined
-     const appearance={...(color?{color}:{}),...(portrait?{hash:style.hash,...(uuid(style.source)?{imageId:style.source}:{})}:{})}
+     const appearance={...(color?{color}:{}),...(portrait?{hash:style.hash,imageId:portraitId(d,style.hash),...(uuid(style.source)&&!localPortraitId(style.source)?{sourceImageId:style.source}:{})}:{})}
      result.push({key:row.key,name:typeof row.name==='string'?row.name:row.key,model:typeof row.model==='string'?row.model:null,...(row.hidden?{hidden:true}:{}),appearance})
    }
    check(d);if(keys()!==reader)throw Error('The phone changed.')
