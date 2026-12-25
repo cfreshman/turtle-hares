@@ -137,7 +137,7 @@ class ModelLifecycle:
 
     def accepting(self):
         mode = self.desired()
-        return mode is None or not mode["enabled"]
+        return mode is None or (not mode["enabled"] and not mode["wakePending"])
 
     def apply(self, incoming=None, busy=False):
         """Persist revision before effects; stale revisions cannot reverse it."""
@@ -149,7 +149,7 @@ class ModelLifecycle:
                     raise ValueError("Conflicting same-version hibernate command")
                 if previous is None or mode["version"] > previous["version"]:
                     # Preserve user's preexisting launchd disabled preference.
-                    restore = previous["restore"] if previous and (previous["enabled"] or previous["wakePending"]) else bool(self.service.status()[0] and not self.service.disabled())
+                    restore = previous["restore"] if previous and (previous["enabled"] or previous["wakePending"] or busy) else bool(self.service.status()[0] and not self.service.disabled())
                     wake_pending = bool(not mode["enabled"] and restore and previous and (previous["enabled"] or previous["wakePending"]))
                     previous = {**mode, "restore": restore, "wakePending": wake_pending}
                     persist(self.path, previous)
@@ -170,6 +170,7 @@ class ModelLifecycle:
                 # Never re-enable a service that the owner had already disabled.
                 return {**out, "state": "unsupported", "detail": "Service was previously stopped or disabled"}
             if previous["wakePending"]:
+                if busy:return {**out, "state": "resuming"}
                 self.service.wake()
             if self.service.ready_now():
                 if previous["wakePending"]:

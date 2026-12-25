@@ -5,7 +5,7 @@ The current runtime uses the existing enrolled service and main receiver lifecyc
 
 ## Dedicated Kiosk 3D archive
 
-Kiosk 3D uses the same enrolled, pinned PC archive listener with a dedicated archive namespace. The default is D:/turtle-hares/kiosk3d-archive, configurable with TH_KIOSK3D_ARCHIVE_ROOT. No generated artifacts or archives are stored in Git.
+Kiosk 3D uses the same enrolled, pinned PC archive listener with a dedicated archive namespace. The default is E:/turtle-hares/kiosk3d-archive, configurable with TH_KIOSK3D_ARCHIVE_ROOT. No generated artifacts or archives are stored in Git.
 
 A completed producer run contains archive-manifest.json, sculpture.glb, source image ming.png (and any additional declared views), prompt.txt, factual caption.json and declared generator/reconstruction metadata. Every declared regular member must match its length and SHA-256; the immutable tar also has an exact receipt digest. No undeclared files, paths, symlinks, or partial runs are read as completed archive records. Archive reads operate on verified tar member ranges, not arbitrary extracted paths. Existing first-object and completed run UUID archives are supported.
 

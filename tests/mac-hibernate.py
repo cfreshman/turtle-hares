@@ -36,8 +36,17 @@ with tempfile.TemporaryDirectory() as tmp:
     thread.start();time.sleep(.04);assert not guard
     service.ready=False
     assert l.apply({"enabled":False,"version":2})["state"]=="resuming"
-    thread.join(1);assert guard and l.accepting()
-    service.ready=True;assert l.apply()["state"]=="active"
+    thread.join(1);assert guard and not l.accepting() # wake was requested, model not yet ready
+    service.ready=True;assert l.apply()["state"]=="active" and l.accepting()
+    # During a genuine shared compute lease the native model may be temporarily unloaded.
+    shared=Service();q=ModelLifecycle(pathlib.Path(tmp)/"shared.json",shared)
+    assert q.apply({"enabled":False,"version":0})["state"]=="active"
+    shared.loaded=False
+    assert q.apply({"enabled":True,"version":1},busy=True)["state"]=="draining"
+    assert read_mode(q.path)["restore"] and not shared.calls
+    assert q.apply()["state"]=="hibernated"
+    assert q.apply({"enabled":False,"version":2},busy=True)["state"]=="resuming" and "wake" not in shared.calls
+    assert q.apply()["state"]=="active" and q.accepting()
     initial=Service();active=ModelLifecycle(pathlib.Path(tmp)/"initial.json",initial)
     assert active.apply({"enabled":False,"version":0})["state"]=="active" and initial.calls==[]
     initially_stopped=Service();initially_stopped.loaded=False

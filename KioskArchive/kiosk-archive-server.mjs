@@ -13,7 +13,7 @@ const host=(thMachineConfig.pcLanAddress), port=18765, max=9*1024*1024
 const get=name=>readFileSync(new URL('./archive-tls/'+name,import.meta.url))
 const client=get('client.crt'),pin=new X509Certificate(client).fingerprint256
 let relay=null;try{relay=makeNeutrinoRelay({keyFile:fileURLToPath(new URL('./archive-tls/neutrino-loopback.key',import.meta.url))})}catch{console.warn('Private Neutrino relay unavailable; archive unchanged')}
-const archive3d=makeKiosk3DArchive(process.env.TH_KIOSK3D_ARCHIVE_ROOT||'D:/turtle-hares/kiosk3d-archive')
+const archive3d=makeKiosk3DArchive()
 let active=false
 const server=https.createServer({key:get('server.key'),cert:get('server.crt'),ca:client,requestCert:true,rejectUnauthorized:true,minVersion:'TLSv1.3',maxHeaderSize:4096},async (req,res)=>{
  const reply=(status,body)=>{res.writeHead(status,{'Content-Type':'application/json','Cache-Control':'no-store','Connection':'close'});res.end(JSON.stringify(body))}

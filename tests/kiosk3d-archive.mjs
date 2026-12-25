@@ -91,5 +91,7 @@ test('existing pinned certificate gate precedes relay and 3D archive routes',asy
  const src=await readFile(new URL('../KioskArchive/kiosk-archive-server.mjs',import.meta.url),'utf8');
  const gate=src.indexOf('if(!req.socket.authorized||req.socket.getPeerCertificate()?.fingerprint256!==pin)'),relay=src.indexOf('if(relay&&await relay.handle(req,res))return'),archive=src.indexOf('if(await archive3d(req,reply,item=>'),old=src.indexOf('if(await handleArtworkRoute(req,reply))return');
  assert(gate>=0&&relay>gate&&archive>relay&&old>archive);
- assert.match(src,/makeKiosk3DArchive\(process\.env\.TH_KIOSK3D_ARCHIVE_ROOT/);
+ assert.match(src,/const archive3d=makeKiosk3DArchive\(\)/);
+ const reader=await readFile(new URL('../KioskArchive/kiosk3d-reader.mjs',import.meta.url),'utf8');
+ assert.match(reader,/process\.env\.TH_KIOSK3D_ARCHIVE_ROOT\|\|'E:\/turtle-hares\/kiosk3d-archive'/);
 });

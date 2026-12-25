@@ -6,7 +6,7 @@ import {join,resolve} from 'node:path';
 
 export const validKiosk3DId=id=>typeof id==='string'&&/^(first-object|run-[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})$/.test(id);
 export const validHash=x=>typeof x==='string'&&/^[a-f0-9]{64}$/.test(x);
-export const defaultKiosk3DArchive=()=>resolve(process.env.TH_KIOSK3D_ARCHIVE_ROOT||'D:/turtle-hares/kiosk3d-archive');
+export const defaultKiosk3DArchive=()=>resolve(process.env.TH_KIOSK3D_ARCHIVE_ROOT||'E:/turtle-hares/kiosk3d-archive');
 const textDecoder=new TextDecoder('utf-8',{fatal:true});
 const cache=new Map();
 const zero=b=>b.every(x=>x===0);

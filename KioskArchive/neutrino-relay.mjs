@@ -19,14 +19,14 @@ export function makeNeutrinoRelay({keyFile,port=PORT,clock=Date.now,managementRo
   try{writeFileSync(keyFile,next+'\n',{mode:0o600,flag:'wx'});token=next}
   catch(e){if(e?.code!=='EEXIST')throw e;token=loadRelayToken(keyFile)}
  }
- let lastSeen=0,contextWindow=0,job=null,closed=false;
+ let lastSeen=0,contextWindow=0,computeBusy=false,job=null,closed=false;
  const management=managementRoot?macbrokeModeFiles(managementRoot,clock):null;
  const ming=managementRoot?mingActivityFiles(managementRoot,clock):null;
  const hibernating=()=>{try{return management?.desired()?.enabled===true}catch{return true}};
  const modeReady=()=>{try{const mode=management?.desired();return !mode||!mode.enabled&&management.status(mode).state==='active'}catch{return false}};
  const secret=Buffer.from('Bearer '+token);
  const auth=req=>{const incoming=Buffer.from(String(req.headers.authorization||''));return incoming.length===secret.length&&timingSafeEqual(incoming,secret)};
- function state(){return {available:modeReady()&&clock()-lastSeen<45000&&contextWindow>0,context:contextWindow,busy:!!job}}
+ function state(){const fresh=clock()-lastSeen<45000&&contextWindow>0,occupied=fresh&&computeBusy,modelReady=fresh&&!computeBusy&&modeReady();return {available:!hibernating()&&(modelReady||occupied),modelReady,computeBusy:occupied,context:contextWindow,busy:!!job}}
  function finish(j,reason){if(job!==j)return;job=null;if(j.res.destroyed)return;if(reason==='error')j.res.destroy();else j.res.end()}
  const proxy=http.createServer(async(req,res)=>{
   if(!auth(req)){json(res,401,{error:'Unauthorized'});return}
@@ -60,8 +60,11 @@ export function makeNeutrinoRelay({keyFile,port=PORT,clock=Date.now,managementRo
    }
    if(req.url==='/neutrino_poll'){
     if(v.model!==MODEL||!uuid(v.worker)||!Number.isSafeInteger(v.context)||v.context<8192||v.context>131072)throw Error('Invalid Mac status');
-    lastSeen=clock();contextWindow=v.context;
-    if(hibernating()||!modeReady()){json(res,200,{job:null});return true;}
+    if(Object.hasOwn(v,'waitingForCompute')&&typeof v.waitingForCompute!=='boolean')throw Error('Invalid Mac compute status');
+    lastSeen=clock();contextWindow=v.context;computeBusy=v.waitingForCompute===true;
+    // A pinned live Mac relay may claim a request while its shared compute slot is occupied.
+    // It heartbeats during the wait and only starts native inference after owning that slot.
+    if(hibernating()||(!computeBusy&&!modeReady())){json(res,200,{job:null});return true;}
     if(job&&!job.worker){job.worker=v.worker;job.lastAt=clock()}
     const assigned=job&&job.worker===v.worker&&job.seq===0?{id:job.id,body:job.input}:null;
     json(res,200,{job:assigned});return true;
