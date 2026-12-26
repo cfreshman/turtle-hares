@@ -1,9 +1,8 @@
-# Start only the dedicated loading site at login. Other receiver, archive,
-# playback and Station services are intentionally untouched.
+# Start the dedicated loading site publisher at login, not an HTTP listener.
 $ErrorActionPreference='Stop'
 $root=Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
-$scriptPath=Join-Path $PSScriptRoot 'server.mjs'
-$existing=@(Get-NetTCPConnection -LocalPort 18785 -State Listen -ErrorAction SilentlyContinue)
-if($existing.Count){return}
+$scriptPath=Join-Path $PSScriptRoot 'publish.mjs'
 $node=(Get-Command node.exe -CommandType Application | Select-Object -First 1).Source
-Start-Process -FilePath $node -ArgumentList ('"'+$scriptPath+'"') -WorkingDirectory $root -WindowStyle Hidden
+$existing=Get-CimInstance Win32_Process -Filter "Name='node.exe'" | Where-Object { $_.CommandLine -like "*$scriptPath*" -and $_.CommandLine -like '*--watch*' }
+if($existing){return}
+Start-Process -FilePath $node -ArgumentList ('"'+$scriptPath+'" --watch') -WorkingDirectory $root -WindowStyle Hidden

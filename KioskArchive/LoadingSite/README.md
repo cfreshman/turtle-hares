@@ -1,21 +1,28 @@
 # Loading Site
 
-The public read-only loading screen uses the existing verified Kiosk-3D archive
-receipt, factual caption and normalized Three.js viewer. On Windows run
-`powershell -NoProfile -File KioskArchive/LoadingSite/start.ps1` after the
-Station runtime has installed its pinned Three.js 0.184.0 dependency at
-`work/station/node_modules/three`. The listener binds only
-`127.0.0.1:18785`; an independently configured public hostname/TLS reverse
-proxy must point exactly to this listener, not Station or the receiver.
+Production is a static site on Turtle Hares (`root@147.182.210.208`,
+hostname `turtle-hares`, document root `/var/www/loading.freshman.dev`).
+The PC uses the existing verified Kiosk-3D archive receipt and factual
+caption. No visitor request reaches the PC.
 
-The browser polls `/current.json` every 30 seconds. The server projects the
-current acknowledged archive into just `sha256`, `bytes`, verified `name` and `caption`;
-immutable verified GLB bytes are served at `/model/<sha256>.glb`. The browser
-preloads the next model and swaps its caption after the first frame. A
-transient missing next archive doesn't replace the last completed model.
-Widescreen displays reproduce the TV caption layout; displays at 3:2 or narrower center the object and show only its centered display name. No archive listing, prompts, original images, filesystem paths, credentials,
-private receiver endpoint, or mutation route is exposed.
+Install the allowlisted frontend assets and first current publication:
+`node KioskArchive/LoadingSite/publish.mjs --install --once`.
+The PC's independent login launcher starts `publish.mjs --watch`, polling only
+the local verified archive every 30 seconds with the existing pinned SSH
+connection. On a changed SHA it uploads the immutable GLB and checks its
+hash, then atomically replaces the tiny `current.json` manifest. A network
+or archive interruption leaves the previous complete remote publication
+readable indefinitely. No prompt, source image, private path, credential,
+archive listing, or private receiver route is published.
 
-Tests on the PC:
-- `node tests/loading-site.mjs` (fixture route, publication and rejection checks)
-- `node tests/loading-site-browser.mjs` (live desktop/tablet/phone rendering).
+The static browser polls `/current.json` every 30 seconds and preloads the
+versioned GLB before swapping both model and caption. Widescreen displays
+reproduce the TV layout; displays at 3:2 or narrower center the object
+and its short name. Nginx should disable caching for current.json; immutable
+GLB URLs may be cached. The dedicated localhost server is a developer preview
+only; production does not run it.
+
+Requires the existing pinned Three.js 0.184.0 dependency installed at
+`work/station/node_modules/three`.
+Tests: `node tests/loading-site.mjs` and
+`node tests/loading-site-browser.mjs <preview-origin>`.
