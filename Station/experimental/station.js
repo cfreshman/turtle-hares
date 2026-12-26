@@ -695,22 +695,32 @@ new ResizeObserver(()=>fitAgentsLayout()).observe(document.querySelector('.diagn
 /* Resting card: unfiltered public III RSS, only latest observed item. No browsing
    its links, moderation or external images. Parse XML inertly; textContent only. */
 let iiiCurrent=null;
-function setIIIImage(element,source){
- if(!source){element.hidden=true;element.removeAttribute('src');return}
- if(element.getAttribute('src')===source)return;
- element.hidden=true;
- element.onload=()=>{element.hidden=false;requestAnimationFrame(fitIIIText)};
- element.onerror=()=>{element.hidden=true;requestAnimationFrame(fitIIIText)};
+const iiiImageState=new WeakMap();
+function setIIIImage(element,source,retryFailed=false){
+ const previous=iiiImageState.get(element);
+ if(!source){
+  if(previous||element.hasAttribute('src')){iiiImageState.delete(element);element.onload=null;element.onerror=null;element.hidden=true;element.removeAttribute('src');requestAnimationFrame(fitIIIText)}
+  return;
+ }
+ if(previous?.source===source&&(previous.status!=='failed'||!retryFailed))return;
+ const state={source,status:'loading'};
+ iiiImageState.set(element,state);element.hidden=true;
+ const current=()=>iiiImageState.get(element)===state&&element.getAttribute('src')===source;
+ element.onload=()=>{if(!current())return;state.status='loaded';element.hidden=false;requestAnimationFrame(fitIIIText)};
+ element.onerror=()=>{if(!current())return;state.status='failed';element.hidden=true;requestAnimationFrame(fitIIIText)};
+ // Reassign only a failed image on the existing III poll, never on a
+ // cosmetic status update or after success. Keep the exact publisher URL.
+ if(element.getAttribute('src')===source)element.removeAttribute('src');
  element.src=source;
 }
-function renderIII(){
+function renderIII(retryFailed=false){
  const card=document.querySelector('.system-panel');if(!card)return;
  const show=true;
  card.dataset.iii=String(show);document.querySelector('.iii-rest').hidden=!show;
  if(!iiiCurrent){txt("iii-title","Latest III submission unavailable");txt("iii-fresh","Waiting for feed");return;}
  // The exact matched official metadata provides both independent references.
- setIIIImage(document.getElementById('iii-icon'),iiiCurrent.iconUrl);
- setIIIImage(document.getElementById('iii-image'),iiiCurrent.imageId);
+ setIIIImage(document.getElementById('iii-icon'),iiiCurrent.iconUrl,retryFailed);
+ setIIIImage(document.getElementById('iii-image'),iiiCurrent.imageId,retryFailed);
  txt('iii-title',iiiCurrent.title);txt('iii-domain',iiiCurrent.domain);document.getElementById('iii-domain').dataset.unspam=Date.now()-iiiCurrent.at>900000?'unknown':iiiCurrent.unspam===true?'pass':iiiCurrent.unspam===false?'filtered':'unknown';txt('iii-description',iiiCurrent.description||'No description supplied.');
  txt('iii-date',iiiCurrent.date?new Date(iiiCurrent.date).toLocaleDateString('en-US',{month:'short',day:'numeric'})+' · '+ttime(iiiCurrent.date):'');
  txt('iii-fresh',Date.now()-iiiCurrent.at>900000?'Feed last read '+ago(iiiCurrent.at):'Latest submission');requestAnimationFrame(fitIIIText);
@@ -732,7 +742,7 @@ async function pollIII(){
    if(m&&guid.origin==='https://iii.social'&&guid.pathname==='/p/'+m.pageId&&guid.search==='?='+m.id&&new URL(m.url).href===u.href&&/^[a-zA-Z0-9_-]{1,60}$/.test(m.id)){imageId=m.image;iconUrl=m.icon;unspam=typeof m.unspam==='boolean'?m.unspam:null;}
   }catch{}
   iiiCurrent={title:title.slice(0,240),domain:u.hostname,description:description.slice(0,1000),date:Date.parse(val('pubDate'))||0,at:Number(j.at)||0,imageId,iconUrl,unspam};
-  renderIII();
+  renderIII(true);
  }catch{}
 }
 
