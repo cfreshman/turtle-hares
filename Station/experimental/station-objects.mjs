@@ -36,8 +36,42 @@ function objectDate(value){
  const time=new Date(value??NaN)
  return Number.isFinite(time.valueOf())?date.format(time):''
 }
+// One immutable model render per model digest, on demand. Keep the original
+// source pictures as explicit inspection choices, never as catalogue covers.
+const thumbnails=new Map()
+let thumbnailQueue=Promise.resolve(),thumbnailObserver
+function thumbnail(item,cover,signal){
+ const hash=item.model?.sha256
+ if(!hash)return
+ const show=url=>{if(signal.aborted||!cover.isConnected)return;const img=node('img');img.alt=objectTitle(item)+' — 3D render';img.decoding='async';img.src=url;cover.replaceChildren(img)}
+ thumbnailQueue=thumbnailQueue.catch(()=>{}).then(async()=>{
+  if(signal.aborted||!cover.isConnected)return
+  if(thumbnails.has(hash)){show(thumbnails.get(hash));return}
+  let host,renderer
+  try{
+   const {loadKiosk3dModel,createKiosk3dViewer,disposeKiosk3dObject}=await import('/kiosk3d-viewer.mjs')
+   const response=await fetch(media(item.id,item.model.name),{signal})
+   if(!response.ok)throw Error('Model unavailable')
+   const bytes=await response.arrayBuffer()
+   if(bytes.byteLength!==item.model.bytes)throw Error('Incomplete model')
+   const pivot=await loadKiosk3dModel(bytes,{retryImageTexture:true})
+   if(signal.aborted||!cover.isConnected){disposeKiosk3dObject(pivot);return}
+   host=node('div');host.setAttribute('aria-hidden','true')
+   Object.assign(host.style,{position:'fixed',left:'-10000px',top:'0',width:'384px',height:'384px',pointerEvents:'none'})
+   const canvas=node('canvas');host.append(canvas);document.body.append(host)
+   renderer=createKiosk3dViewer({canvas,host,pivot,pixelRatio:1})
+   renderer.start({immediate:true});renderer.stop()
+   // Synchronous capture of the first submitted GL frame, before disposal.
+   const url=canvas.toDataURL('image/png')
+   if(!url.startsWith('data:image/png;base64,'))throw Error('Empty thumbnail')
+   thumbnails.set(hash,url);show(url)
+  }catch{if(!signal.aborted&&cover.isConnected)cover.textContent='3D preview unavailable'}
+  finally{renderer?.dispose();host?.remove()}
+ })
+}
+
 async function browse(){
- catalogueRequest?.abort()
+ catalogueRequest?.abort();thumbnailObserver?.disconnect()
  const controller=new AbortController();catalogueRequest=controller
  const query=search.elements.q.value.trim()
  grid.replaceChildren();count.textContent=query?'Searching the archive…':'Loading the archive…'
@@ -45,14 +79,21 @@ async function browse(){
   const data=await json(endpoint('',{q:query}),controller.signal)
   if(controller.signal.aborted)return
   const items=data.items||[]
+  const pending=new Map()
+  const observer=new IntersectionObserver(entries=>{
+   for(const entry of entries)if(entry.isIntersecting){
+    observer.unobserve(entry.target)
+    const item=pending.get(entry.target);pending.delete(entry.target)
+    if(item)thumbnail(item,entry.target,controller.signal)
+   }
+  },{root:gallery});thumbnailObserver=observer
   count.textContent=query?items.length+(data.semantic?' ranked results':' text matches'):data.total+' archived '+(data.total===1?'object':'objects')
   for(const item of items){
    const card=node('button',null,'object-card');card.type='button'
    const cover=node('div',null,'object-card-cover')
-   const image=item.sourceImages?.[0]
-   if(image)cover.append(sourceImage(item.id,image.name,{lazy:true}))
+   pending.set(cover,item)
    card.append(cover,node('strong',objectTitle(item)),node('small',objectDate(item.at)))
-   card.addEventListener('click',()=>void openObject(item));grid.append(card)
+   card.addEventListener('click',()=>void openObject(item));grid.append(card);observer.observe(cover)
   }
   if(!items.length)grid.append(node('p',query?'Try another description.':'Completed objects will appear here.','object-empty'))
  }catch{if(!controller.signal.aborted)count.textContent='Archive unavailable. Try Search again.'}
@@ -78,7 +119,7 @@ function inspect(record){
     if(!response.ok)throw Error('Model unavailable')
     const buffer=await response.arrayBuffer()
     if(buffer.byteLength!==record.model.bytes)throw Error('Incomplete model')
-    const pivot=await loadKiosk3dModel(buffer)
+    const pivot=await loadKiosk3dModel(buffer,{retryImageTexture:true})
     if(controller.signal.aborted){disposeKiosk3dObject(pivot);return}
     const canvas=node('canvas');canvas.setAttribute('aria-label','Interactive 3D preview');stage.append(canvas)
     viewer=createKiosk3dViewer({canvas,host:stage,pivot,fps:30,createControls(camera,element){
@@ -94,7 +135,7 @@ function inspect(record){
   const button=node('button',label);button.type='button';views.append(button)
   button.addEventListener('click',()=>select(name));return [button,name]
  })
- select(record.sourceImages[0]?.name??null)
+ select(null)
  description.append(node('p',record.caption,'object-caption'))
  const facts=node('dl')
  for(const [label,value] of [['Archived',objectDate(record.at)],['Idea model',record.ideaModel],['Image model',record.imageModel],['Reconstruction',record.reconstruction],['Caption source',record.captionSource]]){
@@ -120,6 +161,6 @@ search.addEventListener('submit',event=>{event.preventDefault();void browse()})
 search.elements.q.addEventListener('search',()=>{if(!search.elements.q.value)void browse()})
 dialog.addEventListener('close',()=>{detailRequest?.abort();clearPreview()})
 gallery.addEventListener('station-gallery-change',()=>{
- if(gallery.hidden){catalogueRequest?.abort();if(dialog.open)dialog.close();return}
+ if(gallery.hidden){catalogueRequest?.abort();thumbnailObserver?.disconnect();if(dialog.open)dialog.close();return}
  void browse()
 })

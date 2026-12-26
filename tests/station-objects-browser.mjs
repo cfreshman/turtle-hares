@@ -14,6 +14,7 @@ try{
  const page=await browser.newPage({viewport:{width:1920,height:1080}})
  const errors=[]
  page.on('pageerror',error=>errors.push(error.message))
+ const sources=[];page.on('request',request=>{if(request.url().includes('/api/objects/media'))sources.push(new URL(request.url()).searchParams.get('name'))})
  await page.route('**/solar-granulation.mp4',route=>route.abort())
  await page.goto(origin,{waitUntil:'domcontentloaded'})
  assert.deepEqual(await page.locator('.station-view-switch button').evaluateAll(buttons=>buttons.map(button=>button.id)),['station-eye','station-map','station-objects'])
@@ -22,16 +23,27 @@ try{
   const images=[...document.querySelectorAll('.object-card img')]
   return images.length>0&&images.every(image=>image.complete&&image.naturalWidth)
  })
+ await page.waitForFunction(()=>document.querySelectorAll('.object-card img').length===document.querySelectorAll('.object-card').length&&document.querySelectorAll('.object-card').length>0,{},{timeout:90000})
+ const covers=await page.locator('.object-card img').evaluateAll(images=>images.map(img=>{
+  const canvas=document.createElement('canvas');canvas.width=img.naturalWidth;canvas.height=img.naturalHeight
+  const ctx=canvas.getContext('2d');ctx.drawImage(img,0,0);const p=ctx.getImageData(0,0,canvas.width,canvas.height).data
+  let colored=0,lit=0;for(let i=0;i<p.length;i+=4){if(Math.max(p[i],p[i+1],p[i+2])>18)lit++;if(Math.max(p[i],p[i+1],p[i+2])-Math.min(p[i],p[i+1],p[i+2])>8)colored++}
+  return {src:img.src.slice(0,22),size:[img.naturalWidth,img.naturalHeight],lit,colored}
+ }))
+ assert(covers.every(x=>x.src==='data:image/png;base64,'&&x.size.every(n=>n===384)&&x.lit>500),'Every actual model rendered into a nonblank thumbnail: '+JSON.stringify(covers))
+ assert(sources.every(x=>x==='sculpture.glb'),'No source pictures requested for archive cards')
+ console.log(JSON.stringify({covers,requestedModels:sources}))
  assert.equal(await page.locator('.body-grid').isVisible(),false)
  if(process.argv[3])await page.screenshot({path:resolve(process.argv[3]+'-gallery.png')})
  const search=page.getByRole('searchbox',{name:'Search objects'})
- await search.fill('Rubik')
+ const existingTitle=await page.locator('.object-card strong').first().textContent()
+ await search.fill(existingTitle)
  await search.press('Enter')
- await page.waitForFunction(()=>document.querySelector('.object-card strong')?.textContent.includes('Rubik'))
+ await page.waitForFunction(title=>document.querySelector('.object-card strong')?.textContent===title,existingTitle)
  await page.locator('.object-card').first().click()
  await page.getByRole('link',{name:'Download GLB'}).waitFor()
  await page.getByText('Generation prompt',{exact:true}).click()
- await page.getByRole('button',{name:'3D model',exact:true}).click()
+ assert.equal(await page.getByRole('button',{name:'3D model',exact:true}).getAttribute('aria-pressed'),'true')
  const canvas=page.locator('#object-stage canvas')
  await canvas.waitFor({timeout:35000})
  await page.waitForFunction(()=>document.querySelector('#object-preview-status').textContent.includes('Drag to turn'))
