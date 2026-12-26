@@ -120,13 +120,25 @@ export async function inspectKiosk3DTar(file,id,{expectedSha256}={}){
   const prompt=decode(await bytes('prompt.txt'));if(!nonempty(prompt))throw Error('Completed prompt is missing.');
   let idea=null,ideaMeta=null;if(declared.has('idea.txt'))idea=decode(await bytes('idea.txt'));
   if(declared.has('idea-metadata.json')){try{ideaMeta=JSON.parse(decode(await bytes('idea-metadata.json')))}catch{}}
+  // Legacy archives have no producer name. New names are explicit, immutable
+  // manifest data cross-checked against the SHA-declared name.txt member.
+  let name=null;
+  const named=Object.hasOwn(manifest,'name')||declared.has('name.txt')||!!(ideaMeta&&Object.hasOwn(ideaMeta,'name'))||Object.hasOwn(caption,'name');
+  if(named){
+   const n=manifest.name;
+   if(typeof n!=='string'||n!==n.trim()||!n.length||!declared.has('name.txt'))throw Error('Invalid completed object name.');
+   if(decode(await bytes('name.txt'))!==n+'\n')throw Error('Completed object name mismatch.');
+   if(ideaMeta&&Object.hasOwn(ideaMeta,'name')&&ideaMeta.name!==n)throw Error('Completed object metadata name mismatch.');
+   if(Object.hasOwn(caption,'name')&&caption.name!==n)throw Error('Completed object caption name mismatch.');
+   name=n;
+  }
   const archiveSha=await hashRegion(handle,0,stable.size);
   if(expectedSha256&&archiveSha!==expectedSha256)throw Error('Archive digest mismatch.');
   if(statKey(await handle.stat())!==key)throw Error('Archive changed during verification.');
   // Only return the factual caption and established provenance. Do not relabel
   // original flavor text as factual, or read any unrelated local file.
   const describe=f=>({name:f.name,bytes:f.bytes,sha256:f.sha256,mime:f.mime});
-  const record={id,caption:caption.caption,captionSource:caption.source,prompt,idea,
+  const record={id,name,caption:caption.caption,captionSource:caption.source,prompt,idea,
    ...(nonempty(manifest.ideaModel||ideaMeta?.model)?{ideaModel:manifest.ideaModel||ideaMeta.model}:{}),
    ...(nonempty(manifest.imageModel)?{imageModel:manifest.imageModel}:{}),
    ...(nonempty(manifest.reconstruction)?{reconstruction:manifest.reconstruction}:{}),
@@ -154,7 +166,7 @@ export function openKiosk3DArchive(root=defaultKiosk3DArchive()){
   let dirs;try{dirs=await readdir(root,{withFileTypes:true})}catch(e){if(e.code==='ENOENT')return {items:[],invalid:[]};throw e}
   const items=[],invalid=[],needle=String(query).trim().toLocaleLowerCase();
   for(const dir of dirs)if(dir.isDirectory()&&validKiosk3DId(dir.name)){
-   try{const rec=await read(dir.name);if(needle&&![rec.caption,rec.idea,rec.prompt,rec.id,rec.reconstruction].some(s=>typeof s==='string'&&s.toLocaleLowerCase().includes(needle)))continue;
+   try{const rec=await read(dir.name);if(needle&&![rec.name,rec.caption,rec.idea,rec.prompt,rec.id,rec.reconstruction].some(s=>typeof s==='string'&&s.toLocaleLowerCase().includes(needle)))continue;
     const {prompt,idea,files,...summary}=rec;items.push({...summary,fileCount:files.length})
    }catch{invalid.push(dir.name)}
   }

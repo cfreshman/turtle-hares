@@ -7,6 +7,7 @@ import {join,resolve,sep} from 'node:path';
 import {deflateSync} from 'node:zlib';
 import {makeKiosk3DArchive,openKiosk3DArchive} from '../KioskArchive/kiosk3d-archive.mjs';
 import {downloadKiosk3D,kiosk3DArchive} from '../KioskArchive/kiosk3d-archive-tool.mjs';
+import {makeStationObjects} from '../Station/experimental/station-object-read.mjs';
 const sha=b=>createHash('sha256').update(b).digest('hex');
 function crc32(buf){let c=0xffffffff;for(const b of buf){c^=b;for(let i=0;i<8;i++)c=(c>>>1)^((c&1)?0xedb88320:0)}return (c^0xffffffff)>>>0}
 function pngChunk(type,body){const t=Buffer.from(type),n=Buffer.alloc(4),c=Buffer.alloc(4);n.writeUInt32BE(body.length);c.writeUInt32BE(crc32(Buffer.concat([t,body])));return Buffer.concat([n,t,body,c])}
@@ -22,10 +23,12 @@ function entry(name,b,type='0'){
  const sum=h.reduce((s,x)=>s+x,0);h.write(sum.toString(8).padStart(6,'0')+'\0 ',148,'ascii');
  return [h,b,Buffer.alloc((512-b.length%512)%512)];
 }
-function makeTar(id,{extra,manifestMismatch=false,badModel=false}={}){
+function makeTar(id,{extra,manifestMismatch=false,badModel=false,name,nameText=name,metadataName=name,captionName=name,omitNameFile=false,badNameHash=false}={}){
  const files=new Map([['sculpture.glb',badModel?Buffer.from('invalid'):fixtureGLB()],['ming.png',tinyPNG()],['opposite.png',tinyPNG()],['prompt.txt',Buffer.from('Synthetic 3D fixture prompt.')],['caption.json',Buffer.from(JSON.stringify({caption:'A synthetic visual fixture.',source:'Synthetic test only.'}))],['idea.txt',Buffer.from('Test idea')],['reconstruction/metadata.json',Buffer.from('{}')]]);
- const manifest={id,at:'2026-12-25T12:00:00Z',imageModel:'fixture-ming',reconstruction:'fixture-reconstruction',timingsSeconds:{ming:1},files:Array.from(files,([name,b])=>({name,bytes:b.length,sha256:sha(b)}))};
+ if(name!==undefined){files.set('caption.json',Buffer.from(JSON.stringify({caption:'A synthetic visual fixture.',source:'Synthetic test only.',name:captionName})));if(!omitNameFile)files.set('name.txt',Buffer.from(nameText+'\n'));files.set('idea-metadata.json',Buffer.from(JSON.stringify({name:metadataName,model:'fixture-idea'})))}
+ const manifest={id,...(name!==undefined?{name}:{}),at:'2026-12-25T12:00:00Z',imageModel:'fixture-ming',reconstruction:'fixture-reconstruction',timingsSeconds:{ming:1},files:Array.from(files,([name,b])=>({name,bytes:b.length,sha256:sha(b)}))};
  if(manifestMismatch)manifest.files[0].sha256='0'.repeat(64);
+ if(badNameHash)manifest.files.find(f=>f.name==='name.txt').sha256='0'.repeat(64);
  const chunks=[];for(const [name,b] of files){const payload=Buffer.from('17 mtime=1234567\n');chunks.push(...entry('././@PaxHeader',payload,'x'),...entry(name,b))}
  if(extra)chunks.push(...entry(extra,Buffer.from('undeclared')));
  chunks.push(...entry('archive-manifest.json',Buffer.from(JSON.stringify(manifest))),Buffer.alloc(1024));
@@ -52,7 +55,7 @@ test('completed archive validates exact manifest files, immutable receipt, and c
  assert.equal((await call()).value.existing,true);
  assert.equal((await call({payload:Buffer.from('different')})).status,409);
  const list=await call({method:'GET',url:'/kiosk3d_archive?query=fixture'});assert.equal(list.value.items.length,1);
- const detail=(await call({method:'GET',url:'/kiosk3d_archive/'+id})).value;assert.equal(detail.caption,'A synthetic visual fixture.');assert.equal(detail.captionSource,'Synthetic test only.');assert.equal(detail.prompt,'Synthetic 3D fixture prompt.');assert.equal(detail.sourceImages.length,2);assert.equal(detail.model.sha256,fixture.modelSha);
+ const detail=(await call({method:'GET',url:'/kiosk3d_archive/'+id})).value;assert.equal(detail.caption,'A synthetic visual fixture.');assert.equal(detail.captionSource,'Synthetic test only.');assert.equal(detail.prompt,'Synthetic 3D fixture prompt.');assert.equal(detail.name,null);assert.equal(detail.sourceImages.length,2);assert.equal(detail.model.sha256,fixture.modelSha);
  const file=await call({method:'GET',url:'/kiosk3d_archive/'+id+'/file?name=sculpture.glb'});assert.equal(file.item.sha256,fixture.modelSha);assert.deepEqual(file.bytes,fixture.model);
  const bundle=await call({method:'GET',url:'/kiosk3d_archive/'+id+'/download'});assert.deepEqual(bundle.bytes,fixture.body);
  assert.equal((await call({method:'GET',url:'/kiosk3d_archive/'+id+'/file?name=../other'})).status,404);
@@ -105,4 +108,23 @@ test('pinned semantic routes and archive receipt trigger use the same dedicated 
  const indexed=await call({url:'/kiosk3d_archive/semantic/index',method:'POST',payload:Buffer.from(JSON.stringify({limit:1})),contentType:'application/json'});
  assert.equal(indexed.status,200);assert(calls.some(x=>x.count===1&&x.options.limit===20));assert(calls.some(x=>x.count===1&&x.options.limit===1));
  assert.equal((await call({url:'/kiosk3d_archive/semantic/index',method:'POST',payload:Buffer.from(JSON.stringify({path:'arbitrary'})),contentType:'application/json'})).status,400);
+});
+
+test('producer name is manifest-declared, exact, verified and searchable through Station',async t=>{
+ const {id,call,rootArchive}=await setup(t);
+ for(const options of [{name:'Fixture name',nameText:'Incorrect name'},{name:'Fixture name',metadataName:'Incorrect name'},{name:'Fixture name',captionName:'Incorrect name'},{name:'Fixture name',omitNameFile:true},{name:'Fixture name',badNameHash:true},{name:'   '}]){
+  assert.equal((await call({payload:makeTar(id,options).body})).status,422)
+ }
+ const fixture=makeTar(id,{name:'Golden apple'});
+ assert.equal((await call({payload:fixture.body})).status,200);
+ const item=(await rootArchive.list({query:'Golden apple'})).items[0];
+ assert.equal(item.name,'Golden apple');assert.equal((await rootArchive.read(id)).name,'Golden apple');
+ const search=(await call({url:'/kiosk3d_archive?query=Golden%20apple',method:'GET'})).value;
+ assert.equal(search.items[0].name,'Golden apple');
+ let observed;
+ const objects=makeStationObjects(rootArchive,{search:async options=>{observed=options;return {indexed:1,matches:[{id}]}}});
+ assert.equal((await objects.catalogue('apple')).items[0].title,'Golden apple');
+ assert.deepEqual(observed,{query:'apple',limit:50});
+ assert.equal((await objects.detail(id)).name,'Golden apple');
+ assert.equal((await objects.detail(id)).title,'Golden apple');
 });
