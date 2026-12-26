@@ -88,7 +88,8 @@ function glimmerLogicalEvents(value,now){const groups=[],run=glimmerRun||'initia
  if(phase==='Thinking'){separated=true;continue}
  if(phase==='Writing')continue;
  progress=null;
- if(['Starting','Reading prompt'].includes(phase)){
+ if(phase==='Starting'||phase.startsWith('Starting (')){groups.push({...e,text:phase==='Starting'?'Starting.':text});separated=true;continue}
+ if(phase==='Reading prompt'){
    if(!init){init={parts:[],at:e.at};glimmerInitialPhases.set(run,init)}
    if(!init.parts.includes(phase)){init.parts.push(phase);init.at=Math.max(init.at,e.at)}
    if(!initGroup){initGroup={id:'initial-status',kind:'status',at:init.at,text:''};groups.push(initGroup)}

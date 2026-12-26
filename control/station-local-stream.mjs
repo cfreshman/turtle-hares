@@ -67,6 +67,14 @@ export function stationLocalStream({modelId='glimmer',path=stationProjectionPath
    if(tail.length>2048)tail='[long token omitted]';
  }
  function status(text){if(text!==lastStage){lastStage=text;emit('status',text)}}
+ function noteRunMetadata(metadata){
+   if(!metadata||typeof metadata.model!=='string')return;
+   const model=clean(metadata.model).replace(/\s+/g,' ').trim(),effort=metadata.effort;
+   const level=typeof effort==='string'&&/^(?:off|none|minimal|low|medium|high|xhigh|max)$/.test(effort)?effort:null;
+   if(!model)return;
+   const start=events.find(e=>e.kind==='status'&&(e.text==='Starting'||e.text.startsWith('Starting (')));
+   if(start){start.text=('Starting ('+model+(level?' · '+level:'')+')').slice(0,240);mark()}
+ }
  function publicProgress(text){
   if(typeof text!=='string')return;
   const value=clean(text).trim().slice(0,240);
@@ -76,6 +84,8 @@ export function stationLocalStream({modelId='glimmer',path=stationProjectionPath
  return {
   begin(job){if(job.model!==modelId||!(job.type==='local'||job.type==='controller'&&job.desktop?.worker?.kind==='pi'&&job.desktop.worker.model===modelId||job.type==='pi-automation'&&typeof job.automation?.id==='string'&&typeof job.automation?.owner==='string'&&job.automation?.agent?.startsWith('pi/')))return false;run=randomUUID();events=[];tail='';hidden=false;markup='';lastStage='';privateKey=false;status('Starting');return true},
   observe(event){if(!run)return;
+   if(event.runMetadata)noteRunMetadata(event.runMetadata);
+   if(event.messageReceived===true){lastStage='';emit('status','Message received.')}
    if(typeof event.text==='string')publicText(event.text);
    if(phase.has(event.stage))status(event.stage);
    if(event.progress&&Number.isSafeInteger(event.progress.processed)&&Number.isSafeInteger(event.progress.total))status('Reading prompt.');
