@@ -31,11 +31,7 @@ function sourceImage(id,name,{lazy=false,alt=''}={}){
  image.src=media(id,name)
  return image
 }
-function objectTitle(item){
- if(item.title)return item.title
- const sentence=item.caption?.trim().match(/^.*?[.!?](?:\s|$)/)?.[0]?.trim()||item.caption?.trim()||'Archived object'
- return sentence.replace(/[.!?]$/,'')
-}
+function objectTitle(item){return item.name||item.title||'Archived object'}
 function objectDate(value){
  const time=new Date(value??NaN)
  return Number.isFinite(time.valueOf())?date.format(time):''

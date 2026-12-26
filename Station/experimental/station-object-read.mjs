@@ -1,25 +1,35 @@
 import {openKiosk3DArchive,validKiosk3DId} from '../../KioskArchive/kiosk3d-reader.mjs'
 import {openKiosk3DSemantic} from '../../KioskArchive/kiosk3d-semantic.mjs'
 
+// Legacy display labels are curated from the six already verified archive
+// records; they are not producer names and never modify the immutable tars.
+const legacyObjectTitles=new Map([
+ ['run-b14d259d-ff33-4eba-8ee1-207fef6aa15e','Moai'],
+ ['run-b42e0e50-9eab-499b-9730-b9286f1a6d86','Enigma machine'],
+ ['run-92023323-896d-4199-aa60-beb2e87432d2',"Rubik’s cube"],
+ ['run-a5bb7f2a-ec59-440f-9415-96b2275479e7','Great white shark'],
+ ['run-f16f624b-b39c-4650-be0b-2d37668a6625','Sphinx of Giza'],
+ ['run-e77cbb45-da61-4e9f-bc0c-41568124f452','Coelacanth']
+])
+export function objectTitle(item){return item.name||legacyObjectTitles.get(item.id)||'Archived object'}
+
 export function makeStationObjects(archive=openKiosk3DArchive(),semantic=openKiosk3DSemantic({root:archive.root,archive})){
  async function catalogue(query){
   const catalogue=await archive.list()
-  const items=await Promise.all(catalogue.items.map(async item=>{
-   const record=await archive.read(item.id).catch(()=>null)
-   const name=record?.idea?.trim().split(/[:\n,]/,1)[0]?.trim()
-   return {...item,...(name?{title:name.charAt(0).toUpperCase()+name.slice(1)}:{})}
-  }))
+  const items=catalogue.items.map(item=>({...item,title:objectTitle(item)}))
   if(!query)return {items,total:items.length}
   const {items:literal}=await archive.list({query})
   const results=await semantic.search({query,limit:50}).catch(()=>null)
   const byId=new Map(items.map(item=>[item.id,item]))
   const matches=new Map(literal.filter(item=>byId.has(item.id)).map(item=>[item.id,byId.get(item.id)]))
+  for(const item of items)if(item.title!=='Archived object'&&item.title.toLocaleLowerCase().includes(query.toLocaleLowerCase()))matches.set(item.id,item)
   for(const match of results?.matches||[])if(byId.has(match.id))matches.set(match.id,byId.get(match.id))
   return {items:[...matches.values()],total:items.length,semantic:!!results?.indexed}
  }
  async function detail(id){
   if(!validKiosk3DId(id||''))return null
-  return archive.read(id).catch(()=>null)
+  const record=await archive.read(id).catch(()=>null)
+  return record?{...record,title:objectTitle(record)}:null
  }
  async function media(id,name){
   const record=await detail(id)
