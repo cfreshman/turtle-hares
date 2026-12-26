@@ -23,8 +23,8 @@ aside{position:absolute;right:5vw;bottom:7vh;width:35vw;text-align:right;z-index
 /* Atmospheric Kiosk smoke. Static procedural textures drift on the compositor. */
 #kiosk-smoke{position:absolute;inset:0;overflow:hidden;pointer-events:none;z-index:0}
 #kiosk-smoke .kiosk-smoke-layer{position:absolute;inset:auto;display:block;pointer-events:none;will-change:transform,opacity;transform-origin:center center;max-width:none}
-#kiosk-smoke .smoke-far{width:155vw;height:55svh;left:-30vw;bottom:-13svh;opacity:.52;animation:kiosk-smoke-far 51s ease-in-out infinite alternate}
-#kiosk-smoke .smoke-near{width:145vw;height:42svh;left:-22vw;bottom:-8svh;opacity:.4;animation:kiosk-smoke-near 37s ease-in-out infinite alternate}
+#kiosk-smoke .smoke-far{width:155vw;height:55svh;left:-30vw;bottom:-13svh;opacity:.52;animation:kiosk-smoke-far 17s linear -4s infinite alternate}
+#kiosk-smoke .smoke-near{width:145vw;height:42svh;left:-22vw;bottom:-8svh;opacity:.4;animation:kiosk-smoke-near 12s linear -3s infinite alternate}
 @keyframes kiosk-smoke-far{0%{transform:translate3d(-5vw,1.5svh,0) scale(1);opacity:.45}50%{transform:translate3d(3vw,-2svh,0) scale(1.08);opacity:.55}100%{transform:translate3d(12vw,1svh,0) scale(1.12);opacity:.48}}
 @keyframes kiosk-smoke-near{0%{transform:translate3d(10vw,0,0) scale(1.02);opacity:.35}50%{transform:translate3d(1vw,-3svh,0) scale(1.1);opacity:.44}100%{transform:translate3d(-11vw,2svh,0) scale(1.03);opacity:.35}}
 #stage{z-index:1}
