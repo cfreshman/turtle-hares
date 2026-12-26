@@ -15,8 +15,28 @@ export function disposeKiosk3dObject(root){
 }
 
 // Parse from the exact verified GLB, not an arbitrary URL or generated scene.
-export async function loadKiosk3dModel(bytes){
- const {scene:model}=await new GLTFLoader().parseAsync(bytes,'')
+function missingBaseTexture(gltf){
+ let missing=false
+ gltf.scene.traverse(node=>{for(const material of Array.isArray(node.material)?node.material:[node.material]){
+  const index=gltf.parser.associations.get(material)?.materials
+  if(index!==undefined&&gltf.parser.json.materials?.[index]?.pbrMetallicRoughness?.baseColorTexture&&!material?.map?.source?.data)missing=true
+ }})
+ return missing
+}
+export async function loadKiosk3dModel(bytes,{retryImageTexture=false}={}){
+ let gltf=await new GLTFLoader().parseAsync(bytes,'')
+ if(retryImageTexture&&missingBaseTexture(gltf)){
+  // Some WebKit contexts implement ImageBitmap but fail on embedded images.
+  // Retry the same original bytes using Three's HTML image decoder.
+  disposeKiosk3dObject(gltf.scene)
+  const fallback=new GLTFLoader().register(parser=>{
+   parser.textureLoader=new THREE.TextureLoader(parser.options.manager).setCrossOrigin(parser.options.crossOrigin).setRequestHeader(parser.options.requestHeader)
+   return {name:'KioskHtmlImageFallback'}
+  })
+  gltf=await fallback.parseAsync(bytes,'')
+  if(missingBaseTexture(gltf)){disposeKiosk3dObject(gltf.scene);throw Error('Embedded model texture could not be decoded')}
+ }
+ const model=gltf.scene
  try{
   const box=new THREE.Box3().setFromObject(model)
   if(box.isEmpty())throw Error('Empty Kiosk 3D model')
@@ -29,9 +49,9 @@ export async function loadKiosk3dModel(bytes){
  }catch(error){disposeKiosk3dObject(model);throw error}
 }
 
-export function createKiosk3dViewer({canvas,host,pivot,fps=12,pixelRatio=1,createControls}){
+export function createKiosk3dViewer({canvas,host,pivot,fps=12,pixelRatio=1,createControls,powerPreference='low-power',onError}){
  let renderer
- try{renderer=new THREE.WebGLRenderer({canvas,antialias:true,alpha:false,powerPreference:'low-power'})}
+ try{renderer=new THREE.WebGLRenderer({canvas,antialias:true,alpha:false,powerPreference})}
  catch(error){disposeKiosk3dObject(pivot);throw error}
  renderer.setClearColor(0x000000)
  renderer.setPixelRatio(Math.min(devicePixelRatio,pixelRatio))
@@ -53,20 +73,42 @@ export function createKiosk3dViewer({canvas,host,pivot,fps=12,pixelRatio=1,creat
   const distance=1/Math.sin(Math.min(vertical,horizontal))*1.06
   camera.position.set(0,.16*distance,distance);camera.lookAt(0,0,0);camera.updateProjectionMatrix();controls?.update()
  }
- const observer=new ResizeObserver(()=>{if(active){size();renderer.render(scene,camera);frames++}})
+ const uncapped=fps===Infinity
+ function draw(){
+  if(renderer.getContext().isContextLost())throw Error('WebGL context lost')
+  renderer.render(scene,camera);frames++
+ }
+ function report(error){if(onError){stop();onError(error)}else throw error}
+ const observer=new ResizeObserver(()=>{if(active){try{size();draw()}catch(error){report(error)}}})
  observer.observe(host)
  function tick(now){
   raf=0;if(!active||disposed)return
-  if(!last||now-last>=1000/fps){
-   elapsed+=Math.min((now-(previous||now))/1000,.1);previous=now;last=now
-   if(controls)controls.update()
-   else pivot.rotation.y=Math.sin(elapsed*Math.PI*2/35)*THREE.MathUtils.degToRad(42)
-   renderer.render(scene,camera);frames++
-  }
+  try{
+   if(uncapped||!last||now-last>=1000/fps){
+    const delta=(now-(previous||now))/1000
+    elapsed+=uncapped?delta:Math.min(delta,.1);previous=now;last=now
+    if(controls)controls.update()
+    else pivot.rotation.y=Math.sin(elapsed*Math.PI*2/35)*THREE.MathUtils.degToRad(42)
+    draw()
+   }
+  }catch(error){report(error);return}
   raf=requestAnimationFrame(tick)
  }
- function start(){if(active||disposed)return;active=true;size();last=0;previous=0;raf=requestAnimationFrame(tick)}
+ function start({immediate=false}={}){
+  if(active||disposed)return;active=true;last=0;previous=0
+  try{size();if(immediate)draw()}catch(error){active=false;throw error}
+  raf=requestAnimationFrame(tick)
+ }
+ // Web's rotating object changes in one existing GL context. Decode first,
+ // draw the candidate, then dispose the prior object only after success.
+ function replaceModel(next){
+  if(disposed){disposeKiosk3dObject(next);throw Error('Viewer disposed')}
+  const prior=pivot;next.rotation.y=prior.rotation.y
+  scene.remove(prior);scene.add(next);pivot=next
+  try{draw()}catch(error){scene.remove(next);scene.add(prior);pivot=prior;disposeKiosk3dObject(next);throw error}
+  disposeKiosk3dObject(prior)
+ }
  function stop(){active=false;if(raf)cancelAnimationFrame(raf);raf=0}
  function dispose(){if(disposed)return;disposed=true;stop();controls?.dispose();observer.disconnect();scene.remove(pivot);disposeKiosk3dObject(pivot);renderer.dispose();renderer.forceContextLoss()}
- return {start,stop,dispose,frames:()=>frames,rotation:()=>pivot.rotation.y}
+ return {start,stop,dispose,replaceModel,frames:()=>frames,rotation:()=>pivot.rotation.y}
 }
