@@ -92,7 +92,9 @@ async function browse(){
    const card=node('button',null,'object-card');card.type='button'
    const cover=node('div',null,'object-card-cover')
    pending.set(cover,item)
-   card.append(cover,node('strong',objectTitle(item)),node('small',objectDate(item.at)))
+   card.append(cover,node('strong',objectTitle(item)))
+   const error=Number.isFinite(item.errorProbability)?' · '+Math.round(item.errorProbability*100)+'% error':''
+   card.append(node('small',objectDate(item.at)+error))
    card.addEventListener('click',()=>void openObject(item));grid.append(card);observer.observe(cover)
   }
   if(!items.length)grid.append(node('p',query?'Try another description.':'Completed objects will appear here.','object-empty'))

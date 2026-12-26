@@ -13,10 +13,34 @@ const legacyObjectTitles=new Map([
 ])
 export function objectTitle(item){return item.name||legacyObjectTitles.get(item.id)||'Archived object'}
 
+// Only inspect the two actual Jev error reviews, never the separate
+// duplicate-view probability. A missing or malformed pair stays unknown.
+export async function objectErrorProbability(archive,item){
+ try{
+  const record=await archive.read(item.id)
+  const reviews=['primary-review.json','opposite-review.json']
+  if(!reviews.every(name=>record.files.some(file=>file.name===name)))return null
+  const probabilities=[]
+  for(const name of reviews){
+   const artifact=await archive.artifact(item.id,name)
+   const chunks=[]
+   for await(const chunk of artifact.stream())chunks.push(Buffer.from(chunk))
+   const review=JSON.parse(Buffer.concat(chunks).toString('utf8'))
+   if(review.ok!==true||review.malformed===true||!Number.isFinite(review.probability)||review.probability<0||review.probability>1)return null
+   probabilities.push(review.probability)
+  }
+  return Math.max(...probabilities)
+ }catch{return null}
+}
+
 export function makeStationObjects(archive=openKiosk3DArchive(),semantic=openKiosk3DSemantic({root:archive.root,archive})){
  async function catalogue(query){
   const catalogue=await archive.list()
-  const items=catalogue.items.map(item=>({...item,title:objectTitle(item)}))
+  const items=[]
+  for(const item of catalogue.items){
+   const errorProbability=await objectErrorProbability(archive,item)
+   items.push({...item,title:objectTitle(item),...(errorProbability===null?{}:{errorProbability})})
+  }
   if(!query)return {items,total:items.length}
   const {items:literal}=await archive.list({query})
   const results=await semantic.search({query,limit:50}).catch(()=>null)
