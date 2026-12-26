@@ -9,6 +9,7 @@ import {openArtworkPublisher,handleArtworkRoute} from './kiosk-artwork-publish.m
 import {kioskArchive} from './kiosk-archive-tool.mjs'
 import {acceptPreview} from './kiosk-preview.mjs'
 import {makeKiosk3DArchive} from './kiosk3d-archive.mjs'
+import {handleKiosk3DReview} from './kiosk3d-review.mjs'
 const host=(thMachineConfig.pcLanAddress), port=18765, max=9*1024*1024
 const get=name=>readFileSync(new URL('./archive-tls/'+name,import.meta.url))
 const client=get('client.crt'),pin=new X509Certificate(client).fingerprint256
@@ -18,6 +19,10 @@ let active=false
 const server=https.createServer({key:get('server.key'),cert:get('server.crt'),ca:client,requestCert:true,rejectUnauthorized:true,minVersion:'TLSv1.3',maxHeaderSize:4096},async (req,res)=>{
  const reply=(status,body)=>{res.writeHead(status,{'Content-Type':'application/json','Cache-Control':'no-store','Connection':'close'});res.end(JSON.stringify(body))}
  if(!req.socket.authorized||req.socket.getPeerCertificate()?.fingerprint256!==pin){reply(403,{error:'Unauthorized'});return}
+ if(req.url==='/kiosk3d_review'){
+  const abort=new AbortController();res.once('close',()=>abort.abort());
+  await handleKiosk3DReview(req,reply,abort.signal);return
+ }
  if(relay&&await relay.handle(req,res))return
  if(await archive3d(req,reply,item=>{
    const name=encodeURIComponent(item.name.split('/').at(-1)).replace(/['()*!]/g,c=>'%'+c.charCodeAt(0).toString(16));
