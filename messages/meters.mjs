@@ -108,18 +108,26 @@ export function phoneMeters({db,keys,device,api,owner,judge=inspectMessage,revie
    if(!ref||!owner(forDevice))return
    const members=streams.get(ref)||new Map(),at=clock()
    const closed=['idle','withdrawn'].includes(phase)
-   for(const [key,v] of members)if(at-v.at>=120000)members.delete(key)
-   const lines=closed?[]:members.get(label)?.lines.slice(-4)||[]
+   const routing=phase==='multiple'||phase==='recipient'
+   const key=phase==='multiple'?'route:multiple':phase==='recipient'?'route:recipient:'+agentKey:'activity:'+(agentKey||label)
+   for(const [k,v] of members)if(at-v.at>=120000)members.delete(k)
+   const existing=[...members].find(([k,v])=>!k.startsWith('route:')&&(agentKey&&v.agentKey?agentKey===v.agentKey:label===v.label))
+   const liveKey=existing?.[0]||key
+   const streamKey=routing?key:liveKey
+   const lines=closed||routing?[]:members.get(streamKey)?.lines.slice(-4)||[]
    if(!closed&&summary&&lines.at(-1)!==summary)lines.push(summary)
    const row={label,phase,lines,at,member,agentKey,count,recipientStatus}
-   if(closed&&!member)members.clear()
-   else if(closed)members.delete(label)
-   else {members.delete(label);members.set(label,row)}
-   while(members.size>5)members.delete(members.keys().next().value)
+   if(closed&&!member&&!members.has('route:multiple'))members.clear()
+   else if(closed)members.delete(liveKey)
+   else {members.delete(streamKey);members.set(streamKey,row)}
+   // Routing metadata is separate from actual activity. Keep the existing
+   // live-stream bound without dropping explicit recipient identities.
+   const live=[...members.keys()].filter(k=>!k.startsWith('route:'))
+   while(live.length>5)members.delete(live.shift())
    if(!members.size)streams.delete(ref)
    else streams.set(ref,members)
    if(streams.size>30)streams.delete(streams.keys().next().value)
-   const snapshot={...row,others:[...members.values()].filter(v=>v.label!==label)}
+   const snapshot={...row,others:[...members].filter(([k])=>k!==streamKey).map(([,v])=>v)}
    // Fit the authenticated envelope even when all summaries contain emoji.
    while(Buffer.byteLength(JSON.stringify(snapshot))>9700){
      const longest=[snapshot,...snapshot.others].sort((a,b)=>b.lines.length-a.lines.length)[0]

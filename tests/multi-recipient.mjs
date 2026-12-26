@@ -25,8 +25,8 @@ for(let i=0;i<50&&launched.length<2;i++)await new Promise(resolve=>setTimeout(re
 assert.equal(launched.length,2,'both explicitly named Pi agents are launched')
 assert.deepEqual(new Set(launched).size,2)
 assert.equal(read(id).recipients.length,2)
-assert(read(id).recipients.every(r=>r.status==='delivered'))
-assert(activities.some(a=>a[2]==='multiple'&&a[7]===2))
+assert(read(id).recipients.every(r=>r.status==='queued'),'Queued agent admissions are not fabricated delivery receipts')
+assert(activities.filter(a=>a[2]==='multiple').every(a=>a[7]===2),'Recipient count is complete before any send')
 assert.deepEqual(spoken,['Leaf and Dumbo'])
 assert.equal(read(id).phone.message,source,'one original user message')
 

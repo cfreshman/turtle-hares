@@ -960,8 +960,10 @@ const api=(name,body={},signal)=>realtime.ready()&&realtime.supports(name)?
               const channel=keys,connected=()=>registered&&!stopped&&!rotating&&channel===keys&&peer?.code===startDevice
               void Promise.resolve(receipts(startDevice)).then(async events=>{
                 if(!events?.length||!connected())return
-                const env=await channel.seal({kind:'receiptBatch',reply:msg.id,body:'Delivery history',events})
-                if(connected())await api('live',env,AbortSignal.timeout(7000))
+                for(let at=0;at<events.length&&connected();at+=128){
+                  const env=await channel.seal({kind:'receiptBatch',reply:msg.id,body:'Delivery history',events:events.slice(at,at+128)})
+                  if(connected())await api('live',env,AbortSignal.timeout(7000))
+                }
               }).catch(()=>{})
             }
             if(msg.kind==='recallRequest'&&memory){

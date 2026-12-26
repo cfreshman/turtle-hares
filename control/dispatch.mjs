@@ -149,14 +149,14 @@ export function createDesk({db,read,write,mobile,models,core=()=>[],continuity,o
     if(hibernateBlocked())return hibernateCancel(j,log)
     j.type='controller';j.status='needs_controller';j.stage='Multiple ×'+targets.length
     j.desktop={state:'delivered',actor:'Multiple'}
-    j.recipients=[]
+    j.recipients=targets.map(target=>({key:target.key,name:target.row.name,status:'pending',stage:'queue'}))
     save(j,log)
-    multiplePulse(j)
+    for(const recipient of j.recipients)multiplePulse(j,recipient,recipient.status)
     const committed=[]
     for(const target of targets){
-      const recipient={key:target.key,name:target.row.name,status:'pending',stage:'queue'}
-      j.recipients.push(recipient)
-      if(hibernateBlocked()){recipient.status='failed';recipient.error='System hibernating before delivery';write(j);continue}
+      j=read(j.id)
+      const recipient=j.recipients.find(r=>r.key===target.key)
+      if(hibernateBlocked()){recipient.status='failed';recipient.error='System hibernating before delivery';write(j);multiplePulse(j,recipient,recipient.status);continue}
       try{
         let child
         if(target.kind==='coordinator'){
@@ -166,9 +166,9 @@ export function createDesk({db,read,write,mobile,models,core=()=>[],continuity,o
           change('INSERT INTO cloud_tickets VALUES(?,?,?,?,?,?,?)',id,id,t.device,'coordinator',Date.now(),'needs_controller','[]')
           write(child)
           recipient.job=id
-          recipient.stage='delivery'
+          recipient.stage='delivery';write(j)
           const result=await sendToDesktop(child,t,[])
-          if(result.decision==='direct'||result.decision==='delivered'){recipient.status='delivered';recipient.actor=target.row.name;committed.push(target.row.name)}
+          if(['direct','delivered','steered'].includes(result.decision)){recipient.status=result.decision==='steered'?'steered':'delivered';recipient.actor=target.row.name;committed.push(target.row.name)}
           else throw Error('Coordinator delivery was not confirmed.')
         }else if(target.worker){
           const id=randomUUID()
@@ -188,7 +188,7 @@ export function createDesk({db,read,write,mobile,models,core=()=>[],continuity,o
           child.id=randomUUID()
           change('INSERT INTO cloud_tickets VALUES(?,?,?,?,?,?,?)',child.id,child.id,t.device,target.kind,Date.now(),'needs_controller','[]')
           write(child)
-          recipient.job=child.id;recipient.status='delivered';write(j)
+          recipient.job=child.id;recipient.status='queued';write(j)
           committed.push(target.row.name)
           recipient.stage='start'
           if(child.type==='agent')setImmediate(()=>{void runRecipient(child.id).catch(()=>{})})
@@ -198,8 +198,13 @@ export function createDesk({db,read,write,mobile,models,core=()=>[],continuity,o
         recipient.status='failed';recipient.error=String(error?.message||error).slice(0,240);recipient.stage=recipient.stage||'delivery'
         console.error('[multi-recipient]',JSON.stringify({parent:j.id,recipient:target.key,error:recipient.error}))
       }
-      write(j)
-      multiplePulse(j,recipient,recipient.status)
+      // A fast acknowledgement from any child may arrive before the next
+      // target finishes delivery. Merge only this target into the fresh parent.
+      const latest=read(j.id),stored=latest.recipients.find(r=>r.key===recipient.key)
+      if(['acknowledged','opened','steered'].includes(stored.status)&&['pending','queued','delivered','assigned'].includes(recipient.status))recipient.status=stored.status
+      Object.assign(stored,recipient)
+      j=latest;write(j)
+      multiplePulse(j,stored,stored.status)
     }
     if(committed.length)announceRoute(j,t,committed.join(' and '))
     else{j.status='failed';j.stage='All recipients failed';save(j,log)}
@@ -224,12 +229,14 @@ export function createDesk({db,read,write,mobile,models,core=()=>[],continuity,o
     return t?.phase==='needs_controller'&&matches(j,t)
   }
   function acknowledge(j){
-    if(j.desktop?.openedAt||!pending(j))return
+    if(j.recipients?.length||j.desktop?.openedAt||!pending(j))return
     j.desktop.openedAt=Date.now()
     j.stage='Opened by the desktop controller'
     write(j,false)
     turns.record(j)
-    void mobile.activity('Opened',j.phone.message,'opened',j.desktop.actor||'Desktop').catch(()=>{})
+    const parent=j.routeParent?read(j.routeParent):null,recipient=parent?.recipients?.find(r=>r.job===j.id)
+    if(recipient){recipient.status='opened';write(parent);multiplePulse(parent,recipient,'opened')}
+    void mobile.activity('Opened',j.phone.message,'opened',j.desktop.actor||'Desktop',j.desktop.openedAt,!!recipient,recipient?.key).catch(()=>{})
   }
   function finish(id,phase){
     turns.finish(id)
@@ -330,7 +337,8 @@ export function createDesk({db,read,write,mobile,models,core=()=>[],continuity,o
     log.push({via:'desktop',decision:state,...receipt,...(retryable?{connections:tries,...(!receipt?{failure}:{})}:{})})
     save(current,log)
     if(!current.desktop.openedAt){
-      void mobile.activity(current.stage,t.source,receipt?.mode||'blocked',receipt?.actor||'PC').catch(()=>{})
+      const target=current.routeParent?read(current.routeParent).recipients?.find(r=>r.job===current.id):null
+      void mobile.activity(current.stage,t.source,receipt?.mode||'blocked',receipt?.actor||'PC',Date.now(),!!target,target?.key).catch(()=>{})
       if(!receipt&&mobile.owns(t.device)){
         await mobile.send({author:'system',body:current.stage,reply:t.source},'delivery.'+j.id,t.device).catch(()=>{})
       }

@@ -147,6 +147,19 @@ const Recognizer=window.SpeechRecognition||window.webkitSpeechRecognition
 let speech=null,dictating=false,finishing=false,baseText='',voiceReply=null,voiceTimeout
 const names={local:'Local',cloud:'Cloud',auto:'Auto',codex:'Astra',luna:'Luna',terra:'Terra',sol:'Sol',astra:'Astra',spark4:'Hares',qwen4:'Turtle',system:'turtle-hares',you:'You'}
 const receipts=new Map(),deliveryTimes=new Map()
+// Fanout routing metadata describes the message, never a thinking agent.
+const fanoutPhase=phase=>phase==='multiple'||phase==='recipient'
+const fanoutCount=id=>Math.max(0,...(deliveryTimes.get(id)||[]).filter(e=>e.phase==='multiple').map(e=>e.count||0),new Set((deliveryTimes.get(id)||[]).filter(e=>e.phase==='recipient').map(e=>e.agentKey||e.label)).size)
+const fanoutLabel=id=>fanoutCount(id)>1?'Multiple ×'+fanoutCount(id):null
+function matchingAgent(a,b){
+ if(a.agentKey&&b.agentKey)return a.agentKey===b.agentKey
+ return !!a.label&&a.label===b.label
+}
+function answerIdentity(message){return activityIdentity(message.agentLabel||names[message.author]||message.author,message.agentKey)}
+function hasActivityAnswer(id,identity,at){
+ return history.some(m=>!m.ongoing&&m.author!=='you'&&m.reply===id&&m.at>=at&&(!fanoutLabel(id)||matchingAgent(identity,answerIdentity(m))))
+}
+function activityKey(ref,identity){for(const [key,stream] of activities)if(stream.reply===ref&&matchingAgent(stream,identity))return key;return JSON.stringify([ref||null,identity.agentKey||identity.label])}
 const receiptTime=at=>new Date(at).toLocaleTimeString([],{hour:'numeric',minute:'2-digit',second:'2-digit'})
 // The worker mark belongs to the message. Ordinary activity ending or a late
 // coordinator read must not erase it. A withdrawal explicitly closes it.
@@ -161,27 +174,44 @@ async function refreshReceipts(){
    await api('live',request,AbortSignal.timeout(7500))
  }catch{lastReceiptRefresh=0}
 }
-function receiptLabel({phase,label}){
+function receiptLabel({phase,label,recipientStatus}){
  // Labels come from the authenticated paired-PC receipt, including named Pi agents.
  const name=typeof label==='string'&&label.trim()&&label.length<=100&&!/[\x00-\x1f\x7f]/.test(label)?label.trim():'PC'
+ if(phase==='recipient')return name+' · '+recipientStatus
  return ({received:'Received on PC',queued:'Queued on PC',delivered:'Delivered to '+name,steered:'Steered on '+name,opened:'Read on '+name,
    assigned:'Sent to '+name,accepted:'Acknowledged by '+name,handoffFailed:'Check handoff to '+name,blocked:'Needs attention',idle:'Closed',withdrawn:'Withdrawn'})[phase]
 }
 async function recordReceipt(item,persist=true){
  const id=item.reply,phase=item.phase
- if(!id||!phaseOrder.includes(phase))return
+ if(!id||!phaseOrder.includes(phase)&&!fanoutPhase(phase))return
  const events=deliveryTimes.get(id)||[]
- if(events.some(e=>e.phase===phase))return false
- const at=item.observedAt||item.at||Date.now()
- events.push({phase,at,label:item.label})
- events.sort((a,b)=>phaseOrder.indexOf(a.phase)-phaseOrder.indexOf(b.phase))
+ const at=item.observedAt||item.at||Date.now(),agentKey=item.agentKey||item.key
+ if(phase==='multiple'){
+   if(!Number.isSafeInteger(item.count)||item.count<1)return false
+   const prior=events.find(e=>e.phase==='multiple')
+   if(prior&&prior.count>=item.count)return false
+   if(prior)events.splice(events.indexOf(prior),1)
+   events.push({phase,at,count:item.count})
+ }else if(phase==='recipient'){
+   if(!agentKey||!item.label||!item.recipientStatus)return false
+   const prior=events.find(e=>e.phase==='recipient'&&e.agentKey===agentKey)
+   if(prior&&prior.at>at||prior?.recipientStatus===item.recipientStatus)return false
+   if(prior)events.splice(events.indexOf(prior),1)
+   events.push({phase,at,label:item.label,agentKey,recipientStatus:item.recipientStatus})
+ }else{
+   const same=e=>e.phase===phase&&(!fanoutLabel(id)&&!item.member&&!agentKey||matchingAgent(e,{agentKey,label:item.label}))
+   if(events.some(same))return false
+   events.push({phase,at,label:item.label,agentKey})
+ }
+ // Routing events are kept separate from the ordered ordinary receipt chain.
+ events.sort((a,b)=>phaseOrder.indexOf(a.phase)-phaseOrder.indexOf(b.phase)||a.at-b.at)
  deliveryTimes.set(id,events)
  if(deliveryTimes.size>160)deliveryTimes.delete(deliveryTimes.keys().next().value)
  // A reload as soon as the handoff label appears must see its receipt.
  if(persist)await put('messagePhases',[...deliveryTimes]).catch(()=>{})
- const last=events.at(-1)
- const done=['idle','withdrawn'].includes(last.phase)||!workerPhase(last.phase)&&history.some(m=>m.author!=='you'&&m.reply===id)
- delivery(id,done?null:receiptLabel(last)+' · '+receiptTime(last.at))
+ const last=events.filter(e=>!fanoutPhase(e.phase)).at(-1)
+ const done=!last||['idle','withdrawn'].includes(last.phase)||!workerPhase(last.phase)&&history.some(m=>m.author!=='you'&&m.reply===id)
+ delivery(id,fanoutLabel(id)||(done?null:receiptLabel(last)+' · '+receiptTime(last.at)))
  if(selectedMessage?.id===id&&$('messageActions').open)showTiming(selectedMessage)
  return true
 }
@@ -189,7 +219,7 @@ async function restoreReceipts(item){
  if(!Array.isArray(item.events)||item.events.length>128)return
  let changed=false
  for(const e of item.events){
-   if(!e||typeof e.reply!=='string'||!Number.isSafeInteger(e.observedAt)||!workerPhase(e.phase)&&!['idle','withdrawn'].includes(e.phase))continue
+   if(!e||typeof e.reply!=='string'||!Number.isSafeInteger(e.observedAt)||!fanoutPhase(e.phase)&&!workerPhase(e.phase)&&!['idle','withdrawn','opened','steered','delivered'].includes(e.phase))continue
    if(await recordReceipt(e,false))changed=true
  }
  if(changed)await put('messagePhases',[...deliveryTimes]).catch(()=>{})
@@ -205,7 +235,7 @@ function showTiming(m){
  if(m.author==='you'){
    const response=history.find(r=>r.author!=='you'&&r.reply===m.id)
    const chronology=deliveryTimes.get(m.id)||[]
-   for(const e of chronology)if(e.phase!=='idle'||!response&&!chronology.some(v=>workerPhase(v.phase)))add(receiptLabel(e),e.at)
+   for(const e of chronology)if(e.phase!=='multiple'&&(e.phase!=='idle'||!response&&!chronology.some(v=>workerPhase(v.phase))))add(receiptLabel(e),e.at)
    if(response)add('Answered',response.at)
  }
  lines.hidden=!lines.childElementCount
@@ -213,6 +243,7 @@ function showTiming(m){
 const activities=new Map()
 function delivery(id,label){
  if(!id)return
+ label=fanoutLabel(id)||label
  if(label)receipts.set(id,label)
  else receipts.delete(id)
  const node=$('m-'+id)
@@ -299,15 +330,17 @@ async function announce(item){
  if(item.phase==='suggestion')return
  const id=item.reply,{label,agentKey}=activityIdentity(item.label&&item.label!=='Codex'?item.label:'Astra',item.agentKey)
  await recordReceipt(item)
+ if(fanoutPhase(item.phase))return
  if(['received','queued','delivered','steered','opened'].includes(item.phase)||workerPhase(item.phase))return
- const key=JSON.stringify([id||null,label])
+ const key=activityKey(id,{label,agentKey})
  if(item.phase==='idle'||item.phase==='withdrawn'){
-   if(!id||item.member){if((activities.get(key)?.at||0)<=(item.observedAt||Infinity))clearActivity(key)}
+   if(fanoutLabel(id)){for(const [k,v] of activities)if(v.reply===id&&matchingAgent(v,{label,agentKey})&&v.at<=(item.observedAt||Infinity))clearActivity(k)}
+   else if(!id||item.member){if((activities.get(key)?.at||0)<=(item.observedAt||Infinity))clearActivity(key)}
    else for(const [k,v] of activities)if(v.reply===id&&v.at<=(item.observedAt||Infinity))clearActivity(k)
    return
  }
  if(activities.get(key)?.at>item.observedAt)return
- if(id&&history.some(m=>!m.ongoing&&m.author!=='you'&&m.reply===id&&m.at>=(item.observedAt||item.at||0)))return
+ if(id&&hasActivityAnswer(id,{label,agentKey},item.observedAt||item.at||0))return
  const stream=activities.get(key)||{label,reply:id,lines:[],}
  if(agentKey)stream.agentKey=agentKey
  clearTimeout(stream.timer)
@@ -1099,13 +1132,14 @@ const recorded=recordings({api,sendSpeech:(row,text,profile)=>sendAgent(row,text
 const notes=voiceNotes(()=>linked?self:null,device=>earlier.get(device)||keys)
 function restoreActivity(ref,data){
    if(!data?.label||!Array.isArray(data.lines)||Date.now()-data.at>120000)return
+   if(fanoutPhase(data.phase)){void recordReceipt({...data,reply:ref,observedAt:data.at}).catch(()=>{});return}
    const {label,agentKey}=activityIdentity(data.label,data.agentKey)
-   const key=JSON.stringify([ref,label])
+   const key=activityKey(ref,{label,agentKey})
    if(data.phase==='idle'||data.phase==='withdrawn'){
-     for(const [k,v] of activities)if(v.reply===ref&&(!data.member||key===k)&&v.at<=data.at)clearActivity(k)
+     for(const [k,v] of activities)if(v.reply===ref&&(fanoutLabel(ref)?matchingAgent(v,{label,agentKey}):!data.member||key===k)&&v.at<=data.at)clearActivity(k)
      return
    }
-   if(history.some(m=>!m.ongoing&&m.author!=='you'&&m.reply===ref&&m.at>=data.at))return
+   if(hasActivityAnswer(ref,{label,agentKey},data.at))return
    const saved=activities.get(key)
    if(saved?.at>data.at)return
    clearTimeout(saved?.timer)
@@ -1146,8 +1180,9 @@ function renderPreviewMessage(m,players=scoreNotes){
 const readings=meterView({identity:()=>linked?self:null,keys:()=>keys,api,items:()=>history,
  renderMessage:renderPreviewMessage,clearPreview:()=>scoreNotes.reset(),
  onResize:()=>{const b=$('conversation');restoreReading(b,beforeChange(b))},activity:(ref,data)=>{
-   for(const other of data?.others||[])restoreActivity(ref,other)
-   restoreActivity(ref,data)
+   const entries=[...(data?.others||[]),data].filter(Boolean)
+   for(const entry of entries)if(fanoutPhase(entry.phase))restoreActivity(ref,entry)
+   for(const entry of entries)if(!fanoutPhase(entry.phase))restoreActivity(ref,entry)
  }})
 const reports=documentReader({identity:()=>linked?self:null,reader:device=>device&&device!==self.code?earlier.get(device):keys,notice:toast})
 const chainNotes=voiceNotes(()=>linked?self:null,device=>earlier.get(device)||keys)
@@ -1336,7 +1371,7 @@ function draw(force=false){
    if(!filter&&!m.queued)readings.updateInline(m,node)
    if(own&&!m.queued){
      const handoff=workerPhase(deliveryTimes.get(m.id)?.at(-1)?.phase)
-     const state=!handoff&&all.some(r=>r.reply===m.id&&r.author!=='you')?null:receipts.get(m.id)
+     const state=fanoutLabel(m.id)||(!handoff&&all.some(r=>r.reply===m.id&&r.author!=='you')?null:receipts.get(m.id))
      const stamp=el('button','delivery',state||'')
      stamp.type='button';stamp.title='Message times'
      stamp.hidden=!state
@@ -1878,7 +1913,7 @@ async function sync(){
     if(message.author!=='you'&&!message.voiceProfiles&&!nearBottom())unread++
     if(message.author!=='you'&&message.reply&&!message.ongoing){
       if(!workerPhase(deliveryTimes.get(message.reply)?.at(-1)?.phase))delivery(message.reply,null)
-      for(const [key,item] of activities)if(item.reply===message.reply||(!item.reply&&item.label===names[message.author]))clearActivity(key)
+      for(const [key,item] of activities)if(item.reply===message.reply&&(!fanoutLabel(message.reply)||matchingAgent(item,answerIdentity(message)))||(!item.reply&&item.label===names[message.author]))clearActivity(key)
     }
     history.push(message);changed=true}
    catch{toast('An unreadable message was skipped.')}
@@ -1967,8 +2002,9 @@ async function enter(){
  firstBatch=api('messages',{after:0,recent:true,wait:0,liveAfter:0,ackLive:false,appApprovals:true,localPictures:true,meters:true},AbortSignal.timeout(16000)).catch(initialError=>({initialError}))
  for(const [id,events] of (await get('messagePhases'))||[]){
    deliveryTimes.set(id,events)
-   const last=events.at(-1)
-   if(last&&!['idle','withdrawn'].includes(last.phase)&&(workerPhase(last.phase)||Date.now()-last.at<86400000))receipts.set(id,receiptLabel(last)+' · '+receiptTime(last.at))
+   const last=events.filter(e=>!fanoutPhase(e.phase)).at(-1),multiple=fanoutLabel(id)
+   if(multiple)receipts.set(id,multiple)
+   else if(last&&!['idle','withdrawn'].includes(last.phase)&&(workerPhase(last.phase)||Date.now()-last.at<86400000))receipts.set(id,receiptLabel(last)+' · '+receiptTime(last.at))
  }
  initialLoad=true;$('starting').hidden=false;$('starting').textContent='Loading messages…'
  keys=await channel(self,self.desk,'phone',self.code)

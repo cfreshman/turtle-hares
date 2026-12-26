@@ -40,7 +40,8 @@ export function createHandoffs({db,mobile,read,write,pending,pool,turns,apiAgent
     if(!mobile.owns(j.phone.device))return
     actor=workerName(j.desktop.worker)
     multiPulse?.(j,phase)
-    void mobile.activity(phase==='assigned'?'Sent to '+actor:phase==='accepted'?'Acknowledged by '+actor:'Worker delivery unconfirmed',j.phone.message,phase,actor,at).catch(()=>{})
+    const recipient=j.routeParent?read(j.routeParent).recipients?.find(r=>r.job===j.id):null
+    void mobile.activity(phase==='assigned'?'Sent to '+actor:phase==='accepted'?'Acknowledged by '+actor:'Worker delivery unconfirmed',j.phone.message,phase,actor,at,!!recipient,recipient?.key).catch(()=>{})
   }
   function checkCurrent(j){
     if(!allowed(j))throw Error('Only a current request from the paired phone can be handed off.')
@@ -140,13 +141,24 @@ export function createHandoffs({db,mobile,read,write,pending,pool,turns,apiAgent
   }
   function receipts(device){
     if(!device||!mobile.owns(device))return []
-    const rows=db.prepare("SELECT j.id FROM phone_receipts p JOIN jobs j ON j.id=p.job WHERE p.device=? AND json_extract(j.data,'$.desktop.worker') IS NOT NULL ORDER BY j.modified DESC LIMIT 32").all(device)
+    const rows=db.prepare("SELECT j.id FROM phone_receipts p JOIN jobs j ON j.id=p.job WHERE p.device=? AND (json_extract(j.data,'$.desktop.worker') IS NOT NULL OR json_array_length(json_extract(j.data,'$.recipients'))>0) ORDER BY j.modified DESC LIMIT 32").all(device)
     const result=[]
     for(const row of rows.reverse()){
       const job=read(row.id),w=job.desktop?.worker
       if(job.routeParent||job.recipients?.length){
         if(job.recipients?.length)result.push({phase:'multiple',reply:job.phone.message,label:'Multiple',count:job.recipients.length,observedAt:job.updated})
-        for(const recipient of job.recipients||[])result.push({phase:'recipient',reply:job.phone.message,label:recipient.name,key:recipient.key,recipientStatus:recipient.status,observedAt:job.updated})
+        for(const recipient of job.recipients||[]){
+          result.push({phase:'recipient',reply:job.phone.message,label:recipient.name,agentKey:recipient.key,recipientStatus:recipient.status,observedAt:job.updated})
+          if(!recipient.job)continue
+          let child;try{child=read(recipient.job)}catch{continue}
+          if(child.routeParent!==job.id||child.phone?.device!==device||child.phone?.message!==job.phone.message)continue
+          const worker=child.desktop?.worker
+          const add=(phase,observedAt)=>{if(observedAt)result.push({phase,reply:job.phone.message,label:recipient.name,agentKey:recipient.key,member:true,observedAt})}
+          add(child.desktop?.state==='steered'?'steered':'delivered',child.desktop?.sentAt)
+          add('opened',child.desktop?.openedAt)
+          add('assigned',worker?.sentAt);add('accepted',worker?.acknowledgedAt)
+          if(worker?.failedAt&&!worker?.acknowledgedAt)add('handoffFailed',worker.failedAt)
+        }
       }
       if(!w||job.phone?.device!==device||job.desktop?.state==='cancelled')continue
       const add=(phase,observedAt)=>{if(observedAt)result.push({phase,reply:job.phone.message,label:workerName(w),observedAt})}
