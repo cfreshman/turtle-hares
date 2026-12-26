@@ -49,11 +49,11 @@ export async function loadKiosk3dModel(bytes,{retryImageTexture=false}={}){
  }catch(error){disposeKiosk3dObject(model);throw error}
 }
 
-export function createKiosk3dViewer({canvas,host,pivot,fps=12,pixelRatio=1,createControls,powerPreference='low-power',onError}){
+export function createKiosk3dViewer({canvas,host,pivot,fps=12,pixelRatio=1,createControls,powerPreference='low-power',transparent=false,onError}){
  let renderer
- try{renderer=new THREE.WebGLRenderer({canvas,antialias:true,alpha:false,powerPreference})}
+ try{renderer=new THREE.WebGLRenderer({canvas,antialias:true,alpha:transparent,powerPreference})}
  catch(error){disposeKiosk3dObject(pivot);throw error}
- renderer.setClearColor(0x000000)
+ renderer.setClearColor(0x000000,transparent?0:1)
  renderer.setPixelRatio(Math.min(devicePixelRatio,pixelRatio))
  renderer.outputColorSpace=THREE.SRGBColorSpace
  renderer.toneMapping=THREE.ACESFilmicToneMapping
