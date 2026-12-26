@@ -104,7 +104,7 @@ function clearPreview(){
  stage.replaceChildren();previewStatus.textContent=''
 }
 function inspect(record){
- const choices=[['3D model',null],...record.sourceImages.map((image,index)=>[index===0?'Source image':'Source image '+(index+1),image.name])]
+ const choices=[['3D model',null],...([['Front image','ming.png'],['Back image','opposite.png']].filter(([,name])=>record.sourceImages.some(image=>image.name===name)))]
  function select(name){
   clearPreview()
   for(const [button,source] of buttons)button.setAttribute('aria-pressed',String(source===name))
@@ -159,7 +159,15 @@ async function openObject(item){
 
 search.addEventListener('submit',event=>{event.preventDefault();void browse()})
 search.elements.q.addEventListener('search',()=>{if(!search.elements.q.value)void browse()})
-dialog.addEventListener('close',()=>{detailRequest?.abort();clearPreview()})
+function onObjectBackdrop(event){
+ if(event.target!==dialog)return false
+ const {left,right,top,bottom}=dialog.getBoundingClientRect()
+ return event.clientX<left||event.clientX>right||event.clientY<top||event.clientY>bottom
+}
+let backdropDown=false
+dialog.addEventListener('pointerdown',event=>{backdropDown=onObjectBackdrop(event)})
+dialog.addEventListener('click',event=>{if(backdropDown&&onObjectBackdrop(event))dialog.close();backdropDown=false})
+dialog.addEventListener('close',()=>{backdropDown=false;detailRequest?.abort();clearPreview()})
 gallery.addEventListener('station-gallery-change',()=>{
  if(gallery.hidden){catalogueRequest?.abort();thumbnailObserver?.disconnect();if(dialog.open)dialog.close();return}
  void browse()
