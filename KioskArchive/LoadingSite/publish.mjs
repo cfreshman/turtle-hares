@@ -38,17 +38,17 @@ async function remoteCurrent(){
   return confirmed===x.sha256?confirmed:null
  }catch{return null}
 }
-async function install(){
+export async function installLoadingFrontend(urls){
  const identity=(await shell('hostname')).trim()
  if(identity!=='turtle-hares')throw Error('Unexpected production host')
  const assets=await loadingAssets()
- for(const [url,asset] of assets)await put(url==='/'?'index.html':url.slice(1),asset.body)
+ for(const [url,asset] of assets)if(!urls||urls.includes(url))await put(url==='/'?'index.html':url.slice(1),asset.body)
  console.log('Loading static frontend installed on turtle-hares')
 }
 async function run(){
  const args=new Set(process.argv.slice(2))
  if(!args.has('--install')&&!args.has('--watch')&&!args.has('--once'))throw Error('Use --install, --once or --watch')
- if(args.has('--install'))await install()
+ if(args.has('--install'))await installLoadingFrontend()
  const current=makeLoadingProjection()
  let previous=await remoteCurrent()
  async function sync(){

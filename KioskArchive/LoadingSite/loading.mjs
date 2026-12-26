@@ -1,4 +1,4 @@
-import {createKiosk3dViewer,loadKiosk3dModel,disposeKiosk3dObject} from '/kiosk3d-viewer.mjs'
+import {createKiosk3dViewer,loadKiosk3dModel,disposeKiosk3dObject} from '/kiosk3d-viewer.mjs?v=2'
 const stage=document.querySelector('#stage'),caption=document.querySelector('#caption'),name=document.querySelector('#name')
 let displayed=null,viewer=null,canvas=null,busy=false
 async function refresh(){
