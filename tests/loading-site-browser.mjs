@@ -10,7 +10,7 @@ const browser=await chromium.launch({executablePath,args:['--use-angle=swiftshad
 try{
  for(const viewport of [{width:1280,height:720},{width:1024,height:768},{width:768,height:1024},{width:390,height:844}]){
   const page=await browser.newPage({viewport})
-  const errors=[];page.on('pageerror',e=>errors.push(e.message))
+  const errors=[];page.on('pageerror',e=>errors.push(e.message));page.on('console',m=>{if(/couldn.t load texture|failed to load texture|Content Security Policy/i.test(m.text()))errors.push(m.text())})
   let fetched
   page.on('response',async r=>{if(r.url().endsWith('/current.json')&&r.ok())fetched=await r.json()})
   await page.goto(origin,{waitUntil:'domcontentloaded'})
@@ -20,7 +20,7 @@ try{
   assert(stage.width>0&&stage.height>0&&caption.width>0)
   assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth),viewport.width)
   if(viewport.width/viewport.height<=1.5){assert.equal(stage.width,viewport.width);assert.equal(stage.height,viewport.height);assert(caption.y>viewport.height*0.65);assert.equal(await page.locator(label).evaluate(e=>getComputedStyle(e).textAlign),'center')}
-  else assert(caption.x>=stage.x+stage.width)
+  else {assert(caption.x>=stage.x+stage.width);assert.equal(await page.locator('#name').textContent(),fetched.name??'');if(fetched.name){const name=await page.locator('#name').boundingBox();assert(name.y<viewport.height*.15&&name.x>=stage.x+stage.width-1);assert.equal(await page.locator('#name').evaluate(e=>getComputedStyle(e).textAlign),'right')}}
   await page.waitForTimeout(600)
   const first=await page.locator('#stage canvas').screenshot()
   await page.waitForTimeout(900)

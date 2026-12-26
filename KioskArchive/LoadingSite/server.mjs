@@ -10,7 +10,7 @@ export async function createLoadingServer({archive,threeRoot,clock=Date.now}={})
  const assets=await loadingAssets(threeRoot)
  const importmap=assets.get('/').body.toString().match(/<script type="importmap">([^<]+)<\/script>/)[1]
  const importHash=createHash('sha256').update(importmap).digest('base64')
- const common={'Content-Security-Policy':"default-src 'none'; script-src 'self' 'sha256-"+importHash+"'; style-src 'self'; connect-src 'self'; img-src 'self' data: blob:; base-uri 'none'; frame-ancestors 'none'",'X-Content-Type-Options':'nosniff','Referrer-Policy':'no-referrer'}
+ const common={'Content-Security-Policy':"default-src 'none'; script-src 'self' 'sha256-"+importHash+"'; style-src 'self'; connect-src 'self' blob:; img-src 'self' data: blob:; base-uri 'none'; frame-ancestors 'none'",'X-Content-Type-Options':'nosniff','Referrer-Policy':'no-referrer'}
  const current=makeLoadingProjection({archive,clock})
  function reply(res,status,body,type,head=false,cache='no-store'){
   res.writeHead(status,{...common,'Content-Type':type,'Content-Length':Buffer.byteLength(body),'Cache-Control':cache})
